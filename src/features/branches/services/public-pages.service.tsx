@@ -19,8 +19,9 @@ import type { Branch } from "../types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const PUBLIC_PROFILE_COLUMNS =
-  "id, username, slug, owner_name, business_name, job_title, business_type, bio, phone, email, website, address, city, pincode, gst_number, google_place_id, maps_url, years_in_business, clients_served, coverage_area, avatar_url, logo_url, cover_url, brochure_url, theme, services, products, gallery, social_links, bank_accounts, testimonials, clients, custom_links, custom_buttons, subscription_plan, is_member, membership_expires_at, status";
+const PUBLIC_PROFILE_BASE_COLUMNS =
+  "id, username, slug, owner_name, business_name, job_title, business_type, bio, phone, email, website, address, city, pincode, gst_number, google_place_id, maps_url, years_in_business, clients_served, coverage_area, avatar_url, logo_url, cover_url, brochure_url, theme, services, products, gallery, social_links, bank_accounts, testimonials, clients, subscription_plan, is_member, membership_expires_at, status";
+const PUBLIC_PROFILE_COLUMNS = `${PUBLIC_PROFILE_BASE_COLUMNS}, custom_links, custom_buttons`;
 const PUBLIC_CARD_COLUMNS = "id, profile_id, public_slug, is_active";
 const PUBLIC_EMPLOYEE_COLUMNS =
   "id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, branch_id, is_active, user_id";
@@ -39,8 +40,12 @@ async function selectProfileSingle(
     .eq(column, value)
     .maybeSingle();
   if (!res.error) return res.data as unknown as Profile | null;
-  // Older DB environments without custom_links/custom_buttons columns fall back cleanly.
-  const fallback = await supabase.from("profiles").select("*").eq(column, value).maybeSingle();
+  // Older DB environments without custom_links/custom_buttons columns fall back cleanly without exposing private columns.
+  const fallback = await supabase
+    .from("profiles")
+    .select(PUBLIC_PROFILE_BASE_COLUMNS)
+    .eq(column, value)
+    .maybeSingle();
   return fallback.data as unknown as Profile | null;
 }
 

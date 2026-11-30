@@ -98,11 +98,15 @@ export async function POST(
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
 
-  // Check ownership
+  // Check ownership (owner, or the assigned login-enabled employee on that contact)
   if (contact.owner_id !== user.id) {
+    if (!contact.employee_id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     const { data: emp } = await admin
       .from("employees")
       .select("id")
+      .eq("id", contact.employee_id)
       .eq("owner_id", contact.owner_id)
       .eq("user_id", user.id)
       .eq("login_enabled", true)
