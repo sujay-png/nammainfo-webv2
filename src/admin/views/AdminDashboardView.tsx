@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { Loader2, Shield } from "lucide-react";
@@ -78,6 +78,7 @@ export const AdminDashboardView: React.FC = () => {
     tab: "all",
     sortBy: "recent",
   });
+  const deferredSearch = useDeferredValue(filters.search);
 
   // Modal states
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
@@ -239,8 +240,8 @@ export const AdminDashboardView: React.FC = () => {
   // Client-side filtering & sorting (All, Free Trial, Pro, Expired)
   const filteredCompanies = useMemo(() => {
     const matched = companies.filter((c) => {
-      if (filters.search.trim()) {
-        const query = filters.search.toLowerCase();
+      if (deferredSearch.trim()) {
+        const query = deferredSearch.toLowerCase();
         const matchesName = c.businessName?.toLowerCase().includes(query);
         const matchesOwner = c.ownerName?.toLowerCase().includes(query);
         const matchesEmail = c.email?.toLowerCase().includes(query);
@@ -292,7 +293,7 @@ export const AdminDashboardView: React.FC = () => {
       }
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  }, [companies, filters]);
+  }, [companies, deferredSearch, filters.tab, filters.sortBy]);
 
   // Optimistic in-place update for zero latency & no full-page reloads
   const handleUpdateCompanyLocally = useCallback(

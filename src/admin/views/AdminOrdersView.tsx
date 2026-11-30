@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import { RefreshCw, Package } from "lucide-react";
 import { AdminThemeToggle } from "@/admin/shared/ui/AdminThemeToggle";
 import { OrdersKpiGrid } from "@/admin/widgets/orders-kpi/ui/OrdersKpiGrid";
@@ -43,6 +43,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
     search: "",
     tab: "all",
   });
+  const deferredSearch = useDeferredValue(filters.search);
 
   // Modal
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
@@ -53,7 +54,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
     else setLoading(true);
 
     try {
-      const data = await fetchAdminOrders();
+      const data = await fetchAdminOrders(isRefresh);
       setOrders(data.orders || []);
       setStats(data.stats);
       if (onOrderCountUpdate) {
@@ -119,8 +120,8 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
       }
 
       // 2. Search Filter
-      if (filters.search) {
-        const query = filters.search.toLowerCase().trim();
+      if (deferredSearch) {
+        const query = deferredSearch.toLowerCase().trim();
         const idMatch = order.id.toLowerCase().includes(query);
         const nameMatch = order.businessName.toLowerCase().includes(query);
         const ownerMatch = order.ownerName.toLowerCase().includes(query);
@@ -143,7 +144,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
 
       return true;
     });
-  }, [orders, filters]);
+  }, [orders, deferredSearch, filters.tab]);
 
   return (
     <div className="flex-1 overflow-y-scroll">

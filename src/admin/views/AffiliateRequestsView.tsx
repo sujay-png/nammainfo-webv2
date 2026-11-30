@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   UserCheck,
   CheckCircle2,
@@ -63,8 +63,10 @@ export const AffiliateRequestsView: React.FC<{
     loadRequests(false);
   }, [loadRequests]);
 
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return requests.filter((r) => {
       if (filterStatus !== "all" && r.status !== filterStatus) return false;
       if (!q) return true;
@@ -75,7 +77,7 @@ export const AffiliateRequestsView: React.FC<{
         (r.phone || "").toLowerCase().includes(q)
       );
     });
-  }, [requests, filterStatus, search]);
+  }, [requests, filterStatus, deferredSearch]);
 
   async function executeConfirmedDecision() {
     if (!confirmTarget) return;

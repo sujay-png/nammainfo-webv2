@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
@@ -840,17 +840,19 @@ export const DesignerDashboardView: React.FC = () => {
     }
   };
 
+  const deferredSearch = useDeferredValue(search);
+
   const matchesSearch = useCallback(
     (biz?: string, owner?: string, phone?: string | null) => {
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
+      if (!deferredSearch.trim()) return true;
+      const q = deferredSearch.toLowerCase();
       return (
         Boolean(biz?.toLowerCase().includes(q)) ||
         Boolean(owner?.toLowerCase().includes(q)) ||
         Boolean(phone?.includes(q))
       );
     },
-    [search]
+    [deferredSearch]
   );
 
   // Employee & Branch IDs grouped by Company
