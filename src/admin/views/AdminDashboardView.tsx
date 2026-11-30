@@ -18,6 +18,8 @@ import { AdminApiError, fetchAdminCompanies } from "@/admin/entities/company/api
 import { fetchAdminOrderCounts } from "@/admin/entities/order/api/order-api";
 import { fetchAffiliateCounts } from "@/admin/entities/affiliate/api/affiliate-api";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
+import { prefetchAdminTab, preloadAllAdminTabsWhenIdle } from "@/admin/shared/lib/admin-tab-prefetch";
+import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
 import type {
   Company,
   AdminStats,
@@ -49,6 +51,13 @@ export const AdminDashboardView: React.FC = () => {
   const router = useRouter();
   const [authLoading, setAuthLoading] = useState(true);
   const [currentTab, setCurrentTab] = useState<string>("overview");
+  // Tabs stay mounted (hidden) after their first visit, so switching back is instant
+  // and keeps scroll, filters and open panels instead of remounting and refetching.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<string>>(() => new Set(["overview"]));
+  const goToTab = useCallback((tab: string) => {
+    setVisitedTabs((prev) => (prev.has(tab) ? prev : new Set(prev).add(tab)));
+    setCurrentTab(tab);
+  }, []);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [stats, setStats] = useState<AdminStats>({
     totalCompanies: 0,
@@ -230,6 +239,17 @@ export const AdminDashboardView: React.FC = () => {
       .catch(() => {});
   }, [loadData]);
 
+  // Back on the overview: refresh quietly (reuses data younger than the cache TTL).
+  useTabReactivate(currentTab === "overview", () => {
+    loadData({ silent: true });
+  });
+
+  // Once the dashboard is up, download the other tabs' code in the background.
+  useEffect(() => {
+    if (authLoading || userRole !== "admin") return;
+    return preloadAllAdminTabsWhenIdle();
+  }, [authLoading, userRole]);
+
   // Sign out handler
   const handleSignOut = async () => {
     const supabase = createClient();
@@ -410,42 +430,54 @@ export const AdminDashboardView: React.FC = () => {
       {/* Isolated Admin Sidebar (Fixed, non-scrolling) */}
       <AdminSidebar
         currentTab={currentTab}
-        onTabChange={setCurrentTab}
+        onTabChange={goToTab}
+        onTabIntent={prefetchAdminTab}
         onSignOut={handleSignOut}
         ordersPendingCount={pendingOrdersCount}
         affiliatePendingCount={pendingAffiliateCount}
       />
 
-      {/* Main Admin Content Area */}
-      {currentTab === "orders" ? (
-        <AdminOrdersView
-          onOrderCountUpdate={setPendingOrdersCount}
-        />
-      ) : currentTab === "campaigns" ? (
-        <div className="flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll">
-          <AdminCampaignsView />
+      {/* Main Admin Content Area. Each tab mounts on first visit and then stays
+          mounted; inactive tabs are hidden with display:none. */}
+      {visitedTabs.has("orders") && (
+        <div className={currentTab === "orders" ? "contents" : "hidden"}>
+          <AdminOrdersView
+            onOrderCountUpdate={setPendingOrdersCount}
+            isActive={currentTab === "orders"}
+          />
         </div>
-      ) : currentTab === "affiliate_requests" ? (
-        <div className="flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll">
-          <AffiliateRequestsView onPendingCountChange={setPendingAffiliateCount} />
+      )}
+      {visitedTabs.has("campaigns") && (
+        <div className={currentTab === "campaigns" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <AdminCampaignsView isActive={currentTab === "campaigns"} />
         </div>
-      ) : currentTab === "staff" ? (
-        <div className="flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll">
-          <StaffAccountsView />
+      )}
+      {visitedTabs.has("affiliate_requests") && (
+        <div className={currentTab === "affiliate_requests" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <AffiliateRequestsView
+            onPendingCountChange={setPendingAffiliateCount}
+            isActive={currentTab === "affiliate_requests"}
+          />
         </div>
-      ) : (
-        <div className="flex flex-1 flex-col h-screen overflow-y-scroll min-w-0">
+      )}
+      {visitedTabs.has("staff") && (
+        <div className={currentTab === "staff" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <StaffAccountsView isActive={currentTab === "staff"} />
+        </div>
+      )}
+      {/* Overview (always mounted) */}
+      <div className={currentTab === "overview" ? "flex flex-1 flex-col h-screen overflow-y-scroll min-w-0" : "hidden"}>
           <AdminHeader
             onRefresh={loadData}
             loading={loading}
             totalCompaniesCount={stats.totalCompanies}
             onSelectNotification={(n) => {
               if (n.entity_type === "affiliate_request") {
-                setCurrentTab("affiliate_requests");
+                goToTab("affiliate_requests");
                 return;
               }
               if (n.entity_type === "withdrawal") {
-                setCurrentTab("campaigns");
+                goToTab("campaigns");
                 return;
               }
               if (n.profile_id) {
@@ -456,7 +488,7 @@ export const AdminDashboardView: React.FC = () => {
                 }
               }
               if (n.entity_type === "order") {
-                setCurrentTab("orders");
+                goToTab("orders");
               }
             }}
           />
@@ -573,7 +605,6 @@ export const AdminDashboardView: React.FC = () => {
             )}
           </main>
         </div>
-      )}
 
       {/* Drill-down Modal (chunk loads the first time a company is opened) */}
       {(isDetailOpen || selectedCompany) && (

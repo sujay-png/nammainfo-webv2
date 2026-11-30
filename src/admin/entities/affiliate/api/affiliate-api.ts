@@ -136,3 +136,8 @@ export async function decideAffiliateRequest(
   invalidateAffiliateRequestsCache();
   return json;
 }
+
+/** Last loaded affiliate requests (even if older than the TTL), so a view can paint at once and refresh after. */
+export function peekAffiliateRequestsCache(): AffiliateRequestsResponse | null {
+  return affiliateCache?.data ?? null;
+}

@@ -124,3 +124,8 @@ export async function deleteAdminOrder(orderId: string): Promise<boolean> {
   invalidateOrdersCache();
   return true;
 }
+
+/** Last loaded orders (even if older than the TTL), so a view can paint at once and refresh after. */
+export function peekAdminOrdersCache(): OrdersResponse | null {
+  return ordersCache?.data ?? null;
+}

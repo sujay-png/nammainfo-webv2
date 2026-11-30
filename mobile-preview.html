@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Namma Info - Mobile Preview</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #FFFFFF;
+      --foreground: #0A0A0A;
+      --muted: #F5F5F5;
+      --muted-foreground: #737373;
+      --border: #E5E5E5;
+      --card: #FFFFFF;
+      --card-foreground: #0A0A0A;
+      --accent: #F5F5F5;
+      --primary: #0A0A0A;
+      --primary-foreground: #FFFFFF;
+    }
+
+    .dark-mode {
+      --background: #0A0A0A;
+      --foreground: #FAFAFA;
+      --muted: #171717;
+      --muted-foreground: #A3A3A3;
+      --border: #262626;
+      --card: #141414;
+      --card-foreground: #FAFAFA;
+      --accent: #1E1E1E;
+      --primary: #FAFAFA;
+      --primary-foreground: #0A0A0A;
+    }
+
+    /* -------------------------------------------------------------
+       CRISP, CLEAN FLUID CURVES (Zero cloudiness, zero dark smudges)
+       Light, airy, pure vector bezier curves
+       ------------------------------------------------------------- */
+    .fluid-card-texture {
+      background-color: var(--card);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 240' preserveAspectRatio='none' width='100%25' height='100%25'%3E%3Cpath d='M160,240 Q250,150 400,170 L400,240 Z' fill='rgba(0,0,0,0.028)'/%3E%3Cpath d='M210,240 Q290,115 400,135 L400,240 Z' fill='rgba(0,0,0,0.022)'/%3E%3Cpath d='M260,240 Q330,80 400,100 L400,240 Z' fill='rgba(0,0,0,0.016)'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right bottom;
+      background-size: cover;
+    }
+
+    .dark-mode .fluid-card-texture {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 240' preserveAspectRatio='none' width='100%25' height='100%25'%3E%3Cpath d='M160,240 Q250,150 400,170 L400,240 Z' fill='rgba(255,255,255,0.035)'/%3E%3Cpath d='M210,240 Q290,115 400,135 L400,240 Z' fill='rgba(255,255,255,0.025)'/%3E%3Cpath d='M260,240 Q330,80 400,100 L400,240 Z' fill='rgba(255,255,255,0.018)'/%3E%3C/svg%3E");
+    }
+
+    .fluid-stat-texture {
+      background-color: var(--card);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 120' preserveAspectRatio='none' width='100%25' height='100%25'%3E%3Cpath d='M80,120 Q135,65 200,75 L200,120 Z' fill='rgba(0,0,0,0.025)'/%3E%3Cpath d='M120,120 Q165,45 200,55 L200,120 Z' fill='rgba(0,0,0,0.02)'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right bottom;
+      background-size: cover;
+    }
+
+    .dark-mode .fluid-stat-texture {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 120' preserveAspectRatio='none' width='100%25' height='100%25'%3E%3Cpath d='M80,120 Q135,65 200,75 L200,120 Z' fill='rgba(255,255,255,0.035)'/%3E%3Cpath d='M120,120 Q165,45 200,55 L200,120 Z' fill='rgba(255,255,255,0.025)'/%3E%3C/svg%3E");
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="bg-neutral-200 dark:bg-neutral-950 p-2 sm:p-5 min-h-screen flex flex-col items-center justify-start text-neutral-900 antialiased font-sans">
+
+  <!-- Desktop Presentation Toolbar -->
+  <header class="w-full max-w-[390px] mb-3 p-2.5 rounded-[5px] bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-800 shadow-xs flex items-center justify-between gap-2 text-xs">
+    <div class="flex items-center gap-1.5">
+      <span class="font-mono text-[10px] uppercase tracking-wider text-neutral-500 font-bold">Theme:</span>
+      <button onclick="selectTheme('default')" id="btn-default" class="px-2 py-0.5 rounded-[4px] border border-neutral-300 font-mono text-[10px] bg-neutral-900 text-white font-bold">Mono</button>
+      <button onclick="selectTheme('ocean')" id="btn-ocean" class="px-2 py-0.5 rounded-[4px] border border-neutral-300 font-mono text-[10px] text-neutral-600">Ocean</button>
+      <button onclick="selectTheme('sunset')" id="btn-sunset" class="px-2 py-0.5 rounded-[4px] border border-neutral-300 font-mono text-[10px] text-neutral-600">Sunset</button>
+    </div>
+
+    <button onclick="toggleMode()" class="flex items-center gap-1 px-2.5 py-1 rounded-[5px] border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 font-medium hover:opacity-80 transition-all cursor-pointer">
+      <span id="themeIcon">🌙</span>
+      <span id="themeLabel" class="text-[11px] text-neutral-700 dark:text-neutral-200">Dark</span>
+    </button>
+  </header>
+
+  <!-- ============================================================== -->
+  <!-- PHONE BEZEL FRAME                                              -->
+  <!-- ============================================================== -->
+  <div class="relative w-full max-w-[390px] h-[812px] rounded-[48px] bg-neutral-950 p-3 shadow-2xl ring-1 ring-neutral-700/60 flex flex-col overflow-hidden">
+    
+    <!-- Phone Screen (Strictly relative container) -->
+    <div id="phoneScreen" class="relative w-full h-full rounded-[38px] bg-[var(--background)] text-[var(--foreground)] flex flex-col overflow-hidden">
+      
+      <!-- Top iOS Status Bar (11:26, Notch, 5G, Battery) -->
+      <div class="pt-3 px-7 pb-1 flex items-center justify-between text-xs font-semibold select-none z-30 shrink-0">
+        <span class="tracking-tight text-xs">11:26</span>
+        <div class="h-4 w-20 bg-black rounded-full mx-auto"></div>
+        <div class="flex items-center gap-1 text-xs">
+          <span class="text-[10px] font-mono">5G</span>
+          <svg width="18" height="10" viewBox="0 0 22 12" fill="currentColor">
+            <rect x="1" y="1" width="18" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+            <rect x="3" y="3" width="13" height="6" rx="1.5"/>
+            <path d="M20 4.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+      </div>
+
+      <!-- App Header (namma info) -->
+      <header class="flex items-center justify-between border-b border-[var(--border)] bg-[var(--background)] px-5 py-3 shrink-0 z-20">
+        <span class="font-headline text-sm font-semibold tracking-tight">
+          namma info
+        </span>
+      </header>
+
+      <!-- ============================================================== -->
+      <!-- TAB 1: HOME VIEW (Default)                                     -->
+      <!-- ============================================================== -->
+      <div id="view-home" class="tab-content flex-1 overflow-y-auto no-scrollbar px-4 pt-4 pb-28 space-y-4">
+        
+        <!-- Greeting -->
+        <div>
+          <h1 class="text-xl font-semibold tracking-tight text-[var(--foreground)]">
+            Good evening, Karan
+          </h1>
+          <p class="mt-0.5 font-mono text-xs text-[var(--muted-foreground)]">
+            Here's what's happening with your business
+          </p>
+        </div>
+
+        <!-- Stats Grid (2x2 with Fluid Texture) -->
+        <div class="grid grid-cols-2 gap-2.5">
+          
+          <div class="fluid-stat-texture rounded-[5px] border border-[var(--border)] p-4">
+            <div class="mb-2 flex items-center gap-2 text-[var(--muted-foreground)]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+              <span class="font-mono text-[11px] uppercase tracking-wider">Card Taps</span>
+            </div>
+            <p class="text-2xl font-semibold text-[var(--foreground)]">1,482</p>
+          </div>
+
+          <div class="fluid-stat-texture rounded-[5px] border border-[var(--border)] p-4">
+            <div class="mb-2 flex items-center gap-2 text-[var(--muted-foreground)]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span class="font-mono text-[11px] uppercase tracking-wider">Reviews</span>
+            </div>
+            <p class="text-2xl font-semibold text-[var(--foreground)]">28</p>
+          </div>
+
+          <div class="fluid-stat-texture rounded-[5px] border border-[var(--border)] p-4">
+            <div class="mb-2 flex items-center gap-2 text-[var(--muted-foreground)]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span class="font-mono text-[11px] uppercase tracking-wider">Team</span>
+            </div>
+            <p class="text-2xl font-semibold text-[var(--foreground)]">5</p>
+          </div>
+
+          <div class="fluid-stat-texture rounded-[5px] border border-[var(--border)] p-4">
+            <div class="mb-2 flex items-center gap-2 text-[var(--muted-foreground)]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>
+              <span class="font-mono text-[11px] uppercase tracking-wider">Connections</span>
+            </div>
+            <p class="text-2xl font-semibold text-[var(--foreground)]">326</p>
+          </div>
+
+        </div>
+
+        <!-- Account Status Card (Pure Fluid Texture, No clouds) -->
+        <div class="fluid-card-texture rounded-[5px] border border-[var(--border)] p-4 sm:p-5 space-y-4 shadow-xs">
+          
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[5px] bg-[var(--accent)] border border-[var(--border)] text-[var(--foreground)]">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+              </div>
+              <div>
+                <span class="font-medium text-sm text-[var(--foreground)] block">
+                  Account Status
+                </span>
+                <p class="text-xs text-[var(--muted-foreground)] mt-0.5 font-mono">
+                  Member since 12 Jan 2026
+                </p>
+              </div>
+            </div>
+
+            <div class="text-right shrink-0">
+              <p class="text-2xl font-bold leading-none text-[var(--foreground)] font-mono">
+                284
+              </p>
+              <p class="mt-1 font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
+                days left
+              </p>
+            </div>
+          </div>
+
+          <!-- Progress bar -->
+          <div class="h-1 w-full overflow-hidden rounded-full bg-[var(--muted)]">
+            <div class="h-full rounded-full bg-[var(--primary)] transition-all duration-500" style="width: 78%"></div>
+          </div>
+
+          <!-- Specs row -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+            <div class="p-2.5 rounded-[5px] bg-[var(--accent)]/50 border border-[var(--border)]">
+              <span class="block font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
+                Valid Till
+              </span>
+              <span class="block font-mono text-xs font-semibold text-[var(--foreground)] mt-0.5">
+                12 Jan 2027
+              </span>
+            </div>
+
+            <div class="p-2.5 rounded-[5px] bg-[var(--accent)]/50 border border-[var(--border)]">
+              <span class="block font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
+                Issued Cards
+              </span>
+              <span class="block font-mono text-xs font-semibold text-[var(--foreground)] mt-0.5">
+                5 Total (1 Primary + 4 Team)
+              </span>
+            </div>
+
+            <div class="col-span-2 sm:col-span-1 p-2.5 rounded-[5px] bg-[var(--accent)]/50 border border-[var(--border)]">
+              <span class="block font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
+                Annual Renewal
+              </span>
+              <span class="block font-mono text-xs font-semibold text-[var(--foreground)] mt-0.5">
+                ₹1,999/yr
+              </span>
+            </div>
+          </div>
+
+          <!-- Note -->
+          <div class="p-3 rounded-[5px] bg-[var(--accent)]/40 border border-[var(--border)] text-xs text-[var(--muted-foreground)] leading-relaxed">
+            Your digital NFC card is active with custom slug <code class="font-mono text-[11px] text-[var(--foreground)] font-semibold">nammainfo.in/karan</code>. All profile taps redirect to your verified vCard contact link.
+          </div>
+        </div>
+
+        <!-- Quick Actions (Chosen Modern Tiles) -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-mono text-xs uppercase tracking-wider text-[var(--muted-foreground)]">Quick Actions</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <button onclick="switchTab('profile')" class="flex flex-col items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5 transition-all hover:border-[var(--primary)] hover:bg-[var(--accent)] cursor-pointer">
+              <div class="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] border border-[var(--border)] text-[var(--foreground)]">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </div>
+              <span class="text-xs font-medium text-[var(--foreground)] tracking-tight">Edit Profile</span>
+            </button>
+
+            <button onclick="switchTab('scan')" class="flex flex-col items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5 transition-all hover:border-[var(--primary)] hover:bg-[var(--accent)] cursor-pointer">
+              <div class="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] border border-[var(--border)] text-[var(--foreground)]">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+              </div>
+              <span class="text-xs font-medium text-[var(--foreground)] tracking-tight">Scan Card</span>
+            </button>
+
+            <button onclick="switchTab('settings')" class="flex flex-col items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5 transition-all hover:border-[var(--primary)] hover:bg-[var(--accent)] cursor-pointer">
+              <div class="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] border border-[var(--border)] text-[var(--foreground)]">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </div>
+              <span class="text-xs font-medium text-[var(--foreground)] tracking-tight">Settings</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Profile Completion Card -->
+        <div class="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-medium text-[var(--foreground)]">Profile Completion</span>
+            <span class="font-mono text-xs font-semibold text-[var(--primary)]">85%</span>
+          </div>
+          <div class="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
+            <div class="h-full rounded-full bg-[var(--primary)] transition-all duration-500" style="width: 85%"></div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- TAB 2: SAVED CARDS VIEW                                        -->
+      <!-- ============================================================== -->
+      <div id="view-saved" class="tab-content hidden flex-1 overflow-y-auto no-scrollbar px-4 pt-4 pb-28 space-y-3">
+        <h1 class="text-xl font-semibold tracking-tight text-[var(--foreground)]">Saved Cards</h1>
+        <p class="font-mono text-xs text-[var(--muted-foreground)]">14 professional contacts collected</p>
+
+        <div class="space-y-2 pt-2">
+          <div class="fluid-stat-texture rounded-[5px] border border-[var(--border)] p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="h-9 w-9 rounded-full bg-[var(--accent)] border border-[var(--border)] flex items-center justify-center font-bold text-xs">PS</div>
+              <div>
+                <p class="text-xs font-bold text-[var(--foreground)]">Priya Sharma</p>
+                <p class="text-[11px] text-[var(--muted-foreground)]">Product Lead • Razorpay</p>
+              </div>
+            </div>
+            <button class="px-2.5 py-1 rounded-[4px] bg-[var(--primary)] text-[var(--primary-foreground)] text-[10px] font-mono font-bold">vCard</button>
+          </div>
+
+          <div class="fluid-stat-texture rounded-[5px] border border-[var(--border)] p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="h-9 w-9 rounded-full bg-[var(--accent)] border border-[var(--border)] flex items-center justify-center font-bold text-xs">VS</div>
+              <div>
+                <p class="text-xs font-bold text-[var(--foreground)]">Vikram Sethi</p>
+                <p class="text-[11px] text-[var(--muted-foreground)]">Co-Founder • Nexus AI</p>
+              </div>
+            </div>
+            <button class="px-2.5 py-1 rounded-[4px] bg-[var(--primary)] text-[var(--primary-foreground)] text-[10px] font-mono font-bold">vCard</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- TAB 3: SCAN VIEW                                               -->
+      <!-- ============================================================== -->
+      <div id="view-scan" class="tab-content hidden flex-1 overflow-y-auto no-scrollbar px-4 pt-4 pb-28 space-y-4">
+        <h1 class="text-xl font-semibold tracking-tight text-[var(--foreground)]">Scan & Tap Card</h1>
+        <div class="relative w-full aspect-square rounded-[12px] bg-neutral-900 border-2 border-[var(--border)] flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+          <div class="h-12 w-12 rounded-full bg-white/10 flex items-center justify-center text-white mb-2">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+          </div>
+          <p class="text-xs font-semibold text-white">Scanner Active</p>
+          <p class="text-[10px] text-neutral-400 font-mono mt-1">Point at QR code or hold near NFC card</p>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- TAB 4: PROFILE VIEW                                            -->
+      <!-- ============================================================== -->
+      <div id="view-profile" class="tab-content hidden flex-1 overflow-y-auto no-scrollbar px-4 pt-4 pb-28 space-y-4">
+        <h1 class="text-xl font-semibold tracking-tight text-[var(--foreground)]">My Profile Card</h1>
+        <div class="fluid-card-texture rounded-[5px] border border-[var(--border)] p-5 space-y-4">
+          <div class="flex items-center gap-3">
+            <div class="h-12 w-12 rounded-full bg-[var(--accent)] border border-[var(--border)] flex items-center justify-center font-bold text-sm">KR</div>
+            <div>
+              <p class="text-sm font-bold text-[var(--foreground)]">Karan Raj</p>
+              <p class="text-xs text-[var(--muted-foreground)]">Founder & Managing Director</p>
+            </div>
+          </div>
+          <button class="w-full py-2 rounded-[5px] bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Save Contact</button>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- TAB 5: SETTINGS VIEW                                           -->
+      <!-- ============================================================== -->
+      <div id="view-settings" class="tab-content hidden flex-1 overflow-y-auto no-scrollbar px-4 pt-4 pb-28 space-y-4">
+        <h1 class="text-xl font-semibold tracking-tight text-[var(--foreground)]">Settings</h1>
+        <div class="rounded-[5px] border border-[var(--border)] p-4 space-y-2">
+          <p class="text-xs font-semibold text-[var(--foreground)]">Preferences</p>
+          <div class="divide-y divide-[var(--border)] text-xs">
+            <div class="py-2.5 flex justify-between"><span class="text-[var(--muted-foreground)]">Account Type</span><span class="font-medium text-[var(--foreground)]">Owner</span></div>
+            <div class="py-2.5 flex justify-between"><span class="text-[var(--muted-foreground)]">NFC Smart Card</span><span class="text-emerald-600 font-medium">Dispatched</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
+      <!-- BOTTOM NAVIGATION BAR (Strictly INSIDE the phone screen!)      -->
+      <!-- Uses the exact markup, classes & icons from dashboard-shell.tsx-->
+      <!-- ============================================================== -->
+      <nav class="absolute inset-x-0 bottom-0 z-50 overflow-visible border-t border-[var(--border)] bg-[var(--background)]/90 backdrop-blur-xl pb-2">
+        <div class="relative mx-auto flex w-full items-center justify-around px-2 py-1.5 overflow-visible">
+          
+          <!-- Tab 1: Home -->
+          <button onclick="switchTab('home')" id="tab-home" class="flex flex-col items-center gap-0.5 rounded-[5px] px-3 py-1.5 font-mono text-[10px] font-medium transition-colors text-[var(--foreground)] cursor-pointer">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Home</span>
+          </button>
+
+          <!-- Tab 2: Saved -->
+          <button onclick="switchTab('saved')" id="tab-saved" class="flex flex-col items-center gap-0.5 rounded-[5px] px-3 py-1.5 font-mono text-[10px] font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m19 21-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            <span>Saved</span>
+          </button>
+
+          <!-- Tab 3: Popped Center Scan Button (Exactly from dashboard-shell.tsx) -->
+          <button onclick="switchTab('scan')" id="tab-scan" class="relative -top-5 flex flex-col items-center group cursor-pointer" aria-label="Scan Card">
+            <div id="tab-scan-fab" class="flex h-14 w-14 items-center justify-center rounded-full border-4 border-[var(--background)] bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_8px_24px_rgba(0,0,0,0.28)] ring-2 ring-[var(--primary)] scale-105 transition-all duration-200 active:scale-95">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" x2="17" y1="12" y2="12"/></svg>
+            </div>
+            <span class="mt-0.5 font-mono text-[10px] font-semibold transition-colors text-[var(--foreground)]">
+              Scan
+            </span>
+          </button>
+
+          <!-- Tab 4: Profile -->
+          <button onclick="switchTab('profile')" id="tab-profile" class="flex flex-col items-center gap-0.5 rounded-[5px] px-3 py-1.5 font-mono text-[10px] font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span>Profile</span>
+          </button>
+
+          <!-- Tab 5: Settings -->
+          <button onclick="switchTab('settings')" id="tab-settings" class="flex flex-col items-center gap-0.5 rounded-[5px] px-3 py-1.5 font-mono text-[10px] font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Settings</span>
+          </button>
+
+        </div>
+      </nav>
+
+    </div>
+  </div>
+
+  <script>
+    const appThemes = {
+      default: { bg: "#FFFFFF", card: "#FFFFFF", border: "#E5E5E5", fg: "#0A0A0A", muted: "#F5F5F5", mutedFg: "#737373", accent: "#F5F5F5", primary: "#0A0A0A", primaryFg: "#FFFFFF" },
+      ocean:   { bg: "#FFFFFF", card: "#FFFFFF", border: "#E2E8F0", fg: "#0F172A", muted: "#F1F5F9", mutedFg: "#64748B", accent: "#EFF6FF", primary: "#2563EB", primaryFg: "#FFFFFF" },
+      sunset:  { bg: "#FFFFFF", card: "#FFFFFF", border: "#FED7AA", fg: "#1C1917", muted: "#FFF7ED", mutedFg: "#78716C", accent: "#FFF7ED", primary: "#EA580C", primaryFg: "#FFFFFF" }
+    };
+
+    let activeTheme = "default";
+    let isDark = false;
+    let currentTab = "home";
+
+    function switchTab(tabId) {
+      currentTab = tabId;
+
+      const allTabs = document.querySelectorAll('.tab-content');
+      allTabs.forEach(tab => tab.classList.add('hidden'));
+
+      const activeView = document.getElementById('view-' + tabId);
+      if (activeView) activeView.classList.remove('hidden');
+
+      const tabKeys = ['home', 'saved', 'scan', 'profile', 'settings'];
+      tabKeys.forEach(key => {
+        const btn = document.getElementById('tab-' + key);
+        if (key === 'scan') {
+          const fab = document.getElementById('tab-scan-fab');
+          if (tabId === 'scan') {
+            fab.className = "flex h-14 w-14 items-center justify-center rounded-full border-4 border-[var(--background)] bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_8px_24px_rgba(0,0,0,0.28)] ring-2 ring-[var(--primary)] scale-105 transition-all duration-200 active:scale-95";
+          } else {
+            fab.className = "flex h-14 w-14 items-center justify-center rounded-full border-4 border-[var(--background)] bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_6px_18px_rgba(0,0,0,0.18)] hover:scale-105 transition-all duration-200 active:scale-95";
+          }
+        } else if (btn) {
+          if (key === tabId) {
+            btn.className = "flex flex-col items-center gap-0.5 rounded-[5px] px-3 py-1.5 font-mono text-[10px] font-medium transition-colors text-[var(--foreground)] cursor-pointer";
+            btn.querySelector('svg').setAttribute('stroke-width', '2.2');
+          } else {
+            btn.className = "flex flex-col items-center gap-0.5 rounded-[5px] px-3 py-1.5 font-mono text-[10px] font-medium transition-colors text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer";
+            btn.querySelector('svg').setAttribute('stroke-width', '1.6');
+          }
+        }
+      });
+    }
+
+    function selectTheme(slug) {
+      activeTheme = slug;
+      applyState();
+    }
+
+    function toggleMode() {
+      isDark = !isDark;
+      const icon = document.getElementById('themeIcon');
+      const label = document.getElementById('themeLabel');
+      const root = document.getElementById('phoneScreen');
+
+      if (isDark) {
+        root.classList.add('dark-mode');
+        icon.innerText = '☀️';
+        label.innerText = 'Light';
+      } else {
+        root.classList.remove('dark-mode');
+        icon.innerText = '🌙';
+        label.innerText = 'Dark';
+      }
+      applyState();
+    }
+
+    function applyState() {
+      const c = appThemes[activeTheme];
+      const screen = document.getElementById('phoneScreen');
+
+      if (!isDark) {
+        screen.style.setProperty('--background', c.bg);
+        screen.style.setProperty('--card', c.card);
+        screen.style.setProperty('--border', c.border);
+        screen.style.setProperty('--foreground', c.fg);
+        screen.style.setProperty('--muted', c.muted);
+        screen.style.setProperty('--muted-foreground', c.mutedFg);
+        screen.style.setProperty('--accent', c.accent);
+        screen.style.setProperty('--primary', c.primary);
+        screen.style.setProperty('--primary-foreground', c.primaryFg);
+      }
+
+      ['default', 'ocean', 'sunset'].forEach(slug => {
+        const btn = document.getElementById('btn-' + slug);
+        if (btn) {
+          if (slug === activeTheme) {
+            btn.className = "px-2 py-0.5 rounded-[4px] border border-neutral-300 font-mono text-[10px] bg-neutral-900 text-white font-bold";
+          } else {
+            btn.className = "px-2 py-0.5 rounded-[4px] border border-neutral-300 font-mono text-[10px] text-neutral-600";
+          }
+        }
+      });
+    }
+
+    applyState();
+  </script>
+</body>
+</html>

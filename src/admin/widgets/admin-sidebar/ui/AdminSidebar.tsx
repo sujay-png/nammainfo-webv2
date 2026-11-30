@@ -4,6 +4,8 @@ import { Building2, Package, UserPlus, LogOut, Handshake, UserCheck } from "luci
 interface AdminSidebarProps {
   currentTab: string;
   onTabChange: (tab: string) => void;
+  /** Hover / focus on a nav item: lets the dashboard prefetch that tab. */
+  onTabIntent?: (tab: string) => void;
   onSignOut?: () => void;
   ordersPendingCount?: number;
   affiliatePendingCount?: number;
@@ -12,6 +14,7 @@ interface AdminSidebarProps {
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   currentTab,
   onTabChange,
+  onTabIntent,
   onSignOut,
   ordersPendingCount = 0,
   affiliatePendingCount = 0,
@@ -35,6 +38,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           {/* Companies & Subscriptions */}
           <button
             onClick={() => onTabChange("overview")}
+            onMouseEnter={() => onTabIntent?.("overview")}
+            onFocus={() => onTabIntent?.("overview")}
             className={`flex w-full items-center gap-3 rounded-[5px] px-3 py-2 text-xs font-medium cursor-pointer ${
               currentTab === "overview"
                 ? "bg-[var(--foreground)] text-[var(--background)]"
@@ -48,6 +53,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           {/* Orders & Fulfillment */}
           <button
             onClick={() => onTabChange("orders")}
+            onMouseEnter={() => onTabIntent?.("orders")}
+            onFocus={() => onTabIntent?.("orders")}
             className={`flex w-full items-center justify-between rounded-[5px] px-3 py-2 text-xs font-medium cursor-pointer ${
               currentTab === "orders"
                 ? "bg-[var(--foreground)] text-[var(--background)]"
@@ -72,6 +79,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           {/* Partner Program */}
           <button
             onClick={() => onTabChange("campaigns")}
+            onMouseEnter={() => onTabIntent?.("campaigns")}
+            onFocus={() => onTabIntent?.("campaigns")}
             className={`flex w-full items-center gap-3 rounded-[5px] px-3 py-2 text-xs font-medium cursor-pointer ${
               currentTab === "campaigns"
                 ? "bg-[var(--foreground)] text-[var(--background)]"
@@ -85,6 +94,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           {/* Affiliate Requests */}
           <button
             onClick={() => onTabChange("affiliate_requests")}
+            onMouseEnter={() => onTabIntent?.("affiliate_requests")}
+            onFocus={() => onTabIntent?.("affiliate_requests")}
             className={`flex w-full items-center justify-between rounded-[5px] px-3 py-2 text-xs font-medium cursor-pointer ${
               currentTab === "affiliate_requests"
                 ? "bg-[var(--foreground)] text-[var(--background)]"
@@ -111,6 +122,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           {/* Account Creation (Staff Management) */}
           <button
             onClick={() => onTabChange("staff")}
+            onMouseEnter={() => onTabIntent?.("staff")}
+            onFocus={() => onTabIntent?.("staff")}
             className={`flex w-full items-center gap-3 rounded-[5px] px-3 py-2 text-xs font-medium cursor-pointer ${
               currentTab === "staff"
                 ? "bg-[var(--foreground)] text-[var(--background)]"

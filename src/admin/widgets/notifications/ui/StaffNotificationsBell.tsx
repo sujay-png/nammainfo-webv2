@@ -34,6 +34,36 @@ interface StaffNotificationsBellProps {
 
 const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
 
+// Several bells can be mounted at once (admin tabs stay mounted after their first
+// visit). They share one request and reuse a result for a few seconds, so they
+// do not each hit the API on mount, on every interval and on tab focus.
+type NotificationsPayload = { notifications: StaffNotificationItem[]; unreadCount: number };
+const SHARED_REUSE_MS = 5_000;
+let sharedResult: { data: NotificationsPayload; at: number } | null = null;
+let sharedInFlight: Promise<NotificationsPayload | null> | null = null;
+
+function fetchNotificationsShared(): Promise<NotificationsPayload | null> {
+  if (sharedResult && Date.now() - sharedResult.at < SHARED_REUSE_MS) {
+    return Promise.resolve(sharedResult.data);
+  }
+  if (sharedInFlight) return sharedInFlight;
+  const promise = (async () => {
+    const res = await fetch("/api/staff/notifications", { cache: "no-store" });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const data: NotificationsPayload = {
+      notifications: json.notifications || [],
+      unreadCount: Number(json.unreadCount || 0),
+    };
+    sharedResult = { data, at: Date.now() };
+    return data;
+  })().finally(() => {
+    if (sharedInFlight === promise) sharedInFlight = null;
+  });
+  sharedInFlight = promise;
+  return promise;
+}
+
 export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   title = "Notifications",
   enableSweep = false,
@@ -51,13 +81,10 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/staff/notifications", {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      setNotifications(data.notifications || []);
-      setUnreadCount(Number(data.unreadCount || 0));
+      const data = await fetchNotificationsShared();
+      if (!data) return;
+      setNotifications(data.notifications);
+      setUnreadCount(data.unreadCount);
     } catch (err) {
       console.warn("[StaffNotificationsBell] fetch failed:", err);
     } finally {
@@ -119,6 +146,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   const markAsRead = async (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
     setUnreadCount((c) => Math.max(0, c - 1));
+    sharedResult = null;
     await fetch("/api/staff/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -129,6 +157,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   const markAllRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
     setUnreadCount(0);
+    sharedResult = null;
     await fetch("/api/staff/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

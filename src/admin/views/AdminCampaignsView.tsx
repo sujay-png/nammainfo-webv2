@@ -27,6 +27,7 @@ import { Button } from "@/admin/shared/ui/Button";
 import { Badge } from "@/admin/shared/ui/Badge";
 import { Modal } from "@/admin/shared/ui/Modal";
 import { formatDate } from "@/admin/shared/lib/formatters";
+import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
 
 interface CampaignManagerSummary {
   id: string;
@@ -116,7 +117,12 @@ async function loadCampaignsCached(force = false): Promise<CampaignsCachePayload
   }
 }
 
-export const AdminCampaignsView: React.FC = () => {
+/** Starts (or reuses) the campaigns request so the tab opens with data. */
+export function prefetchCampaigns() {
+  return loadCampaignsCached();
+}
+
+export const AdminCampaignsView: React.FC<{ isActive?: boolean }> = ({ isActive }) => {
   const [loading, setLoading] = useState(() => !campaignsCache);
   const [hasLoaded, setHasLoaded] = useState(() => Boolean(campaignsCache));
   const [error, setError] = useState<string | null>(null);
@@ -200,6 +206,11 @@ export const AdminCampaignsView: React.FC = () => {
     // Show cached data instantly; refresh silently in background if already loaded
     fetchCampaigns({ silent: Boolean(campaignsCache), force: Boolean(campaignsCache) });
   }, [fetchCampaigns]);
+
+  // Back on this tab: refresh quietly (reuses data younger than 30 s).
+  useTabReactivate(isActive, () => {
+    fetchCampaigns({ silent: true });
+  });
 
   const handleSelectManager = (id: string) => {
     setSelectedManagerId(id);
