@@ -4,27 +4,9 @@ import { loadAdminNotes } from "@/admin/shared/lib/admin-notes";
 import type { Company, AdminStats, AccountStatus, SubscriptionPlanType } from "@/admin/entities/company/model/types";
 import { calculateProfileCompletion } from "@/lib/profile-completion";
 import { getMembership } from "@/lib/membership";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
-
-// Supabase caps every query at 1,000 rows by default, so large tables are
-// read in pages of this size until a short page comes back.
-const PAGE_SIZE = 1000;
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type PageResult = { data: any[] | null; error: { message: string } | null };
-
-async function fetchAllRows(buildPage: (from: number, to: number) => PromiseLike<PageResult>): Promise<PageResult> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rows: any[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await buildPage(from, from + PAGE_SIZE - 1);
-    if (error) return { data: rows.length ? rows : null, error };
-    rows.push(...(data ?? []));
-    if (!data || data.length < PAGE_SIZE) break;
-  }
-  return { data: rows, error: null };
-}
 
 // Only the profile columns this route reads (the list, plan rules in
 // lib/membership, and lib/profile-completion). If one is missing in some

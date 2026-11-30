@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import {
   Handshake,
   Users,
@@ -69,21 +69,75 @@ interface ReferralUser {
   renewalCount: number;
 }
 
+type CampaignsCachePayload = {
+  managers: CampaignManagerSummary[];
+  kpis: CampaignKpis;
+  overallTransactions: any[];
+  fetchedAt: number;
+};
+
+const CAMPAIGNS_CACHE_TTL_MS = 30_000;
+let campaignsCache: CampaignsCachePayload | null = null;
+let campaignsInFlight: Promise<CampaignsCachePayload> | null = null;
+
+async function loadCampaignsCached(force = false): Promise<CampaignsCachePayload> {
+  if (!force && campaignsCache && Date.now() - campaignsCache.fetchedAt < CAMPAIGNS_CACHE_TTL_MS) {
+    return campaignsCache;
+  }
+  if (!force && campaignsInFlight) {
+    return campaignsInFlight;
+  }
+  const req = (async (): Promise<CampaignsCachePayload> => {
+    const res = await fetch("/api/admin/campaigns");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to load campaigns");
+    const next: CampaignsCachePayload = {
+      managers: data.managers || [],
+      kpis: data.kpis || {
+        campaignOwnersCount: 0,
+        totalReferrals: 0,
+        totalAmountPending: 0,
+        totalAmountConverted: 0,
+        totalAmountTransferred: 0,
+      },
+      overallTransactions: data.overallTransactions || [],
+      fetchedAt: Date.now(),
+    };
+    campaignsCache = next;
+    return next;
+  })();
+  campaignsInFlight = req;
+  try {
+    return await req;
+  } finally {
+    if (campaignsInFlight === req) {
+      campaignsInFlight = null;
+    }
+  }
+}
+
 export const AdminCampaignsView: React.FC = () => {
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !campaignsCache);
+  const [hasLoaded, setHasLoaded] = useState(() => Boolean(campaignsCache));
   const [error, setError] = useState<string | null>(null);
-  const [managers, setManagers] = useState<CampaignManagerSummary[]>([]);
-  const [kpis, setKpis] = useState<CampaignKpis>({
-    campaignOwnersCount: 0,
-    totalReferrals: 0,
-    totalAmountPending: 0,
-    totalAmountConverted: 0,
-    totalAmountTransferred: 0,
-  });
-  const [overallTransactions, setOverallTransactions] = useState<any[]>([]);
+  const [managers, setManagers] = useState<CampaignManagerSummary[]>(() => campaignsCache?.managers || []);
+  const [kpis, setKpis] = useState<CampaignKpis>(
+    () =>
+      campaignsCache?.kpis || {
+        campaignOwnersCount: 0,
+        totalReferrals: 0,
+        totalAmountPending: 0,
+        totalAmountConverted: 0,
+        totalAmountTransferred: 0,
+      }
+  );
+  const [overallTransactions, setOverallTransactions] = useState<any[]>(
+    () => campaignsCache?.overallTransactions || []
+  );
 
   // Search filter
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
 
   // Selected Campaign Manager Detail View
   const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null);
@@ -104,30 +158,27 @@ export const AdminCampaignsView: React.FC = () => {
   const [transferSuccess, setTransferSuccess] = useState<string | null>(null);
   const [transferError, setTransferError] = useState<string | null>(null);
 
-  const fetchCampaigns = async () => {
-    setLoading(true);
+  const fetchCampaigns = useCallback(async (options?: { force?: boolean; silent?: boolean }) => {
+    const force = Boolean(options?.force);
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const res = await fetch("/api/admin/campaigns");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to load campaigns");
-      setManagers(data.managers || []);
-      setKpis(
-        data.kpis || {
-          campaignOwnersCount: 0,
-          totalReferrals: 0,
-          totalAmountPending: 0,
-          totalAmountConverted: 0,
-          totalAmountTransferred: 0,
-        }
-      );
-      setOverallTransactions(data.overallTransactions || []);
+      const data = await loadCampaignsCached(force);
+      setManagers(data.managers);
+      setKpis(data.kpis);
+      setOverallTransactions(data.overallTransactions);
+      setHasLoaded(true);
     } catch (err: any) {
       setError(err.message || "Failed to load campaigns");
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   const fetchManagerDetail = async (id: string) => {
     setDetailLoading(true);
@@ -146,8 +197,9 @@ export const AdminCampaignsView: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchCampaigns();
-  }, []);
+    // Show cached data instantly; refresh silently in background if already loaded
+    fetchCampaigns({ silent: Boolean(campaignsCache), force: Boolean(campaignsCache) });
+  }, [fetchCampaigns]);
 
   const handleSelectManager = (id: string) => {
     setSelectedManagerId(id);
@@ -157,7 +209,7 @@ export const AdminCampaignsView: React.FC = () => {
   const handleBackToList = () => {
     setSelectedManagerId(null);
     setManagerDetail(null);
-    fetchCampaigns();
+    fetchCampaigns({ silent: true });
   };
 
   const handleProcessTransfer = async (withdrawalId: string) => {
@@ -178,7 +230,7 @@ export const AdminCampaignsView: React.FC = () => {
       if (selectedManagerId) {
         fetchManagerDetail(selectedManagerId);
       }
-      fetchCampaigns();
+      fetchCampaigns({ force: true, silent: true });
     } catch (err: any) {
       setTransferError(err.message || "Failed to transfer payout");
     } finally {
@@ -187,8 +239,8 @@ export const AdminCampaignsView: React.FC = () => {
   };
 
   const filteredManagers = useMemo(() => {
-    if (!search.trim()) return managers;
-    const q = search.toLowerCase();
+    if (!deferredSearch.trim()) return managers;
+    const q = deferredSearch.toLowerCase();
     return managers.filter(
       (m) =>
         m.name.toLowerCase().includes(q) ||
@@ -197,7 +249,7 @@ export const AdminCampaignsView: React.FC = () => {
         m.phone.includes(q) ||
         (m.couponCode && m.couponCode.toLowerCase().includes(q))
     );
-  }, [managers, search]);
+  }, [managers, deferredSearch]);
 
   // If a campaign manager is selected, render drill-down view
   if (selectedManagerId) {
@@ -581,7 +633,7 @@ export const AdminCampaignsView: React.FC = () => {
             <History size={13} className="mr-1.5" />
             Payout History
           </Button>
-          <Button variant="secondary" size="sm" onClick={fetchCampaigns} disabled={loading}>
+          <Button variant="secondary" size="sm" onClick={() => fetchCampaigns({ force: true })} disabled={loading}>
             <RefreshCw size={13} className={loading ? "animate-spin mr-1.5" : "mr-1.5"} />
             Refresh
           </Button>
@@ -605,9 +657,13 @@ export const AdminCampaignsView: React.FC = () => {
             </span>
             <Handshake size={16} />
           </div>
-          <span className="font-headline text-2xl font-extrabold text-[var(--foreground)] block mt-2">
-            {kpis.campaignOwnersCount}
-          </span>
+          {loading && !hasLoaded ? (
+            <div className="mt-2 h-7 w-16 rounded-[5px] bg-[var(--accent)] animate-pulse" />
+          ) : (
+            <span className="font-headline text-2xl font-extrabold text-[var(--foreground)] block mt-2">
+              {kpis.campaignOwnersCount}
+            </span>
+          )}
           <span className="text-[11px] text-[var(--muted-foreground)] mt-0.5 block">
             Registered partners
           </span>
@@ -621,9 +677,13 @@ export const AdminCampaignsView: React.FC = () => {
             </span>
             <Users size={16} />
           </div>
-          <span className="font-headline text-2xl font-extrabold text-[var(--foreground)] block mt-2">
-            {kpis.totalReferrals}
-          </span>
+          {loading && !hasLoaded ? (
+            <div className="mt-2 h-7 w-16 rounded-[5px] bg-[var(--accent)] animate-pulse" />
+          ) : (
+            <span className="font-headline text-2xl font-extrabold text-[var(--foreground)] block mt-2">
+              {kpis.totalReferrals}
+            </span>
+          )}
           <span className="text-[11px] text-[var(--muted-foreground)] mt-0.5 block">
             Overall customers referred
           </span>
@@ -637,9 +697,13 @@ export const AdminCampaignsView: React.FC = () => {
             </span>
             <Clock size={16} />
           </div>
-          <span className="font-headline text-2xl font-extrabold text-[var(--foreground)] block mt-2">
-            ₹{kpis.totalAmountPending.toLocaleString("en-IN")}
-          </span>
+          {loading && !hasLoaded ? (
+            <div className="mt-2 h-7 w-20 rounded-[5px] bg-[var(--accent)] animate-pulse" />
+          ) : (
+            <span className="font-headline text-2xl font-extrabold text-[var(--foreground)] block mt-2">
+              ₹{kpis.totalAmountPending.toLocaleString("en-IN")}
+            </span>
+          )}
           <span className="text-[11px] text-[var(--muted-foreground)] mt-0.5 block">
             Awaiting Pro conversions
           </span>
@@ -653,9 +717,13 @@ export const AdminCampaignsView: React.FC = () => {
             </span>
             <CheckCircle2 size={16} className="text-emerald-500" />
           </div>
-          <span className="font-headline text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 block mt-2">
-            ₹{kpis.totalAmountConverted.toLocaleString("en-IN")}
-          </span>
+          {loading && !hasLoaded ? (
+            <div className="mt-2 h-7 w-20 rounded-[5px] bg-[var(--accent)] animate-pulse" />
+          ) : (
+            <span className="font-headline text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 block mt-2">
+              ₹{kpis.totalAmountConverted.toLocaleString("en-IN")}
+            </span>
+          )}
           <span className="text-[11px] text-[var(--muted-foreground)] mt-0.5 block">
             Withdrawable / pending payout
           </span>

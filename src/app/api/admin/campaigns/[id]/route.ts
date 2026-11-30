@@ -28,24 +28,33 @@ export async function GET(
       return NextResponse.json({ error: "Campaign manager not found" }, { status: 404 });
     }
 
-    // 2. Fetch coupons (up to 3 tiers: ₹200, ₹300, ₹500)
-    const { data: coupons } = await supabase
-      .from("campaign_coupons")
-      .select("code, discount_amount, reward_amount")
-      .eq("campaign_manager_id", managerId)
-      .order("discount_amount", { ascending: true });
-    const couponList = coupons || [];
-    const coupon = couponList[0] || null;
+    // 2. Fetch coupons, referrals, and withdrawals in parallel
+    const [{ data: coupons }, { data: referrals, error: refErr }, { data: withdrawals, error: withErr }] =
+      await Promise.all([
+        supabase
+          .from("campaign_coupons")
+          .select("code, discount_amount, reward_amount")
+          .eq("campaign_manager_id", managerId)
+          .order("discount_amount", { ascending: true }),
+        supabase
+          .from("referrals")
+          .select("id, referred_user_id, status, amount_pending, amount_converted, amount_transferred, created_at, converted_at, renewal_count")
+          .eq("campaign_manager_id", managerId)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("campaign_withdrawals")
+          .select("id, amount, payout_method, account_details, status, notes, created_at, transferred_at")
+          .eq("campaign_manager_id", managerId)
+          .order("created_at", { ascending: false }),
+      ]);
 
-    // 3. Fetch referrals for this manager
-    const { data: referrals, error: refErr } = await supabase
-      .from("referrals")
-      .select("*")
-      .eq("campaign_manager_id", managerId)
-      .order("created_at", { ascending: false });
+    const couponList = coupons || [];
 
     if (refErr) {
       return NextResponse.json({ error: refErr.message }, { status: 500 });
+    }
+    if (withErr) {
+      return NextResponse.json({ error: withErr.message }, { status: 500 });
     }
 
     const refList = referrals || [];
@@ -111,17 +120,6 @@ export async function GET(
         renewalCount: r.renewal_count || 0,
       };
     });
-
-    // 4. Fetch withdrawals
-    const { data: withdrawals, error: withErr } = await supabase
-      .from("campaign_withdrawals")
-      .select("*")
-      .eq("campaign_manager_id", managerId)
-      .order("created_at", { ascending: false });
-
-    if (withErr) {
-      return NextResponse.json({ error: withErr.message }, { status: 500 });
-    }
 
     let totalTransferred = 0;
     let pendingWithdrawal: any = null;
