@@ -29,6 +29,7 @@ import { formatDistanceToNow } from "@/lib/utils";
 import Avatar from "@/components/ui/avatar";
 import Sheet, { ui } from "@/components/ui/sheet";
 import { deleteCardPhotos, getCardPhotoUrls } from "@/features/contacts/services/business-card-upload.service";
+import { compressCardPhoto } from "@/features/contacts/lib/compress-card-photo";
 import { listMyBranches } from "@/features/branches/services/branches.service";
 import type { Branch } from "@/features/branches/types";
 import GreetSheet from "@/features/whatsapp-greet/components/greet-sheet";
@@ -865,8 +866,29 @@ function EditBusinessCardModal({
     setUploadingSide(side);
     setError(null);
     try {
+      // Bucket allows only WebP/JPEG up to 500 KB — compress & convert PNG/HEIC/large camera shots first.
+      let uploadBlob: Blob = file;
+      let ext = file.type.includes("jpeg") || file.type.includes("jpg") ? "jpg" : "webp";
+      let contentType = file.type;
+
+      try {
+        const compressed = await compressCardPhoto(file);
+        uploadBlob = compressed.blob;
+        ext = compressed.format === "jpeg" ? "jpg" : "webp";
+        contentType = compressed.format === "jpeg" ? "image/jpeg" : "image/webp";
+      } catch (compressErr: any) {
+        const isAllowedType = file.type === "image/webp" || file.type === "image/jpeg" || file.type === "image/jpg";
+        if (!isAllowedType || file.size > 500 * 1024) {
+          throw new Error(compressErr?.message || "Could not process this image. Please choose a JPG, PNG, or WebP photo.");
+        }
+      }
+
+      const uploadFile = new File([uploadBlob], `${side}.${ext}`, {
+        type: contentType || (ext === "jpg" ? "image/jpeg" : "image/webp"),
+      });
+
       const formData = new FormData();
-      formData.append(side, file);
+      formData.append(side, uploadFile);
       const res = await fetch(`/api/contacts/${contactId}/photos`, {
         method: "POST",
         body: formData,

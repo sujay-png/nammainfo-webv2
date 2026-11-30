@@ -8,6 +8,45 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const BUCKET = "business-cards";
+const MAX_CARD_PHOTO_BYTES = 512_000;
+
+async function uploadSidePhoto(
+  admin: ReturnType<typeof createAdminClient>,
+  folder: string,
+  side: "front" | "back",
+  file: File
+): Promise<{ path: string } | { error: string; status: number }> {
+  const normalizedType = (file.type || "").toLowerCase();
+  const isJpeg = normalizedType === "image/jpeg" || normalizedType === "image/jpg";
+  const isWebp = normalizedType === "image/webp";
+
+  if (normalizedType && !isJpeg && !isWebp) {
+    return { error: "Unsupported image format. Please upload a JPG, PNG, or WebP image.", status: 400 };
+  }
+  if (file.size > MAX_CARD_PHOTO_BYTES) {
+    return { error: `Compressed ${side} photo is still too large (max 500 KB).`, status: 413 };
+  }
+
+  const ext = isJpeg ? "jpg" : "webp";
+  const contentType = isJpeg ? "image/jpeg" : "image/webp";
+  const path = `${folder}/${randomUUID()}-${side}.${ext}`;
+  const buffer = Buffer.from(await file.arrayBuffer());
+
+  const { error: uploadErr } = await admin.storage.from(BUCKET).upload(path, buffer, {
+    contentType,
+    upsert: true,
+  });
+
+  if (uploadErr) {
+    console.error(`[Contact Photo Upload] ${side} error:`, uploadErr);
+    return {
+      error: `Failed to upload ${side} photo: ${uploadErr.message || "Storage error"}`,
+      status: 500,
+    };
+  }
+
+  return { path };
+}
 
 export async function POST(
   req: NextRequest,
@@ -86,41 +125,28 @@ export async function POST(
   const folder = `${contact.owner_id}/${contact.employee_id || "owner"}`;
   let newFrontPath = contact.card_front_path;
   let newBackPath = contact.card_back_path;
+  const stalePaths: string[] = [];
 
   if (frontFile) {
-    const ext = frontFile.type.includes("jpeg") || frontFile.type.includes("jpg") ? "jpg" : "webp";
-    const frontPath = `${folder}/${randomUUID()}-front.${ext}`;
-    const buffer = Buffer.from(await frontFile.arrayBuffer());
-    const { error: uploadErr } = await admin.storage
-      .from(BUCKET)
-      .upload(frontPath, buffer, {
-        contentType: frontFile.type || "image/webp",
-        upsert: true,
-      });
-
-    if (uploadErr) {
-      console.error("[Contact Photo Upload] Front error:", uploadErr);
-      return NextResponse.json({ error: "Failed to upload front photo" }, { status: 500 });
+    const res = await uploadSidePhoto(admin, folder, "front", frontFile);
+    if ("error" in res) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
     }
-    newFrontPath = frontPath;
+    if (contact.card_front_path && contact.card_front_path !== res.path) {
+      stalePaths.push(contact.card_front_path);
+    }
+    newFrontPath = res.path;
   }
 
   if (backFile) {
-    const ext = backFile.type.includes("jpeg") || backFile.type.includes("jpg") ? "jpg" : "webp";
-    const backPath = `${folder}/${randomUUID()}-back.${ext}`;
-    const buffer = Buffer.from(await backFile.arrayBuffer());
-    const { error: uploadErr } = await admin.storage
-      .from(BUCKET)
-      .upload(backPath, buffer, {
-        contentType: backFile.type || "image/webp",
-        upsert: true,
-      });
-
-    if (uploadErr) {
-      console.error("[Contact Photo Upload] Back error:", uploadErr);
-      return NextResponse.json({ error: "Failed to upload back photo" }, { status: 500 });
+    const res = await uploadSidePhoto(admin, folder, "back", backFile);
+    if ("error" in res) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
     }
-    newBackPath = backPath;
+    if (contact.card_back_path && contact.card_back_path !== res.path) {
+      stalePaths.push(contact.card_back_path);
+    }
+    newBackPath = res.path;
   }
 
   // Update contact via update_contact_card_photo RPC
@@ -133,6 +159,10 @@ export async function POST(
   if (rpcErr) {
     console.error("[Contact Photo Upload] RPC update error:", rpcErr);
     return NextResponse.json({ error: "Failed to update contact card photos" }, { status: 500 });
+  }
+
+  if (stalePaths.length > 0) {
+    await admin.storage.from(BUCKET).remove(stalePaths).catch(() => {});
   }
 
   return NextResponse.json({
