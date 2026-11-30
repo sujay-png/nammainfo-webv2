@@ -1,4 +1,4 @@
-import { Bricolage_Grotesque, Caveat, Noto_Sans_Kannada } from "next/font/google";
+import localFont from "next/font/local";
 import LandingNav from "./landing-nav";
 import Hero from "./hero";
 import TapStory from "./tap-story";
@@ -9,23 +9,23 @@ import Faq from "./faq";
 import SiteFooter from "./site-footer";
 import s from "./landing.module.css";
 
-const bricolage = Bricolage_Grotesque({
-  subsets: ["latin"],
-  weight: ["400", "600", "700", "800"],
+const bricolage = localFont({
+  src: "../fonts/bricolage-grotesque.woff2",
+  weight: "400 800",
   variable: "--font-lp-display",
   display: "swap",
 });
 
-const caveat = Caveat({
-  subsets: ["latin"],
-  weight: ["600"],
+const caveat = localFont({
+  src: "../fonts/caveat-600.woff2",
+  weight: "600",
   variable: "--font-lp-hand",
   display: "swap",
 });
 
-const kannada = Noto_Sans_Kannada({
-  subsets: ["kannada"],
-  weight: ["800"],
+const kannada = localFont({
+  src: "../fonts/noto-sans-kannada-800.woff2",
+  weight: "800",
   variable: "--font-lp-kannada",
   display: "swap",
 });
