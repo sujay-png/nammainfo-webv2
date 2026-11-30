@@ -72,6 +72,7 @@ import { calculateRenewalCost } from "@/lib/pricing";
 import { countBranches } from "@/features/branches/lib/card-count";
 import { calculateProfileCompletion } from "@/lib/profile-completion";
 import { getMembership } from "@/lib/membership";
+import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 
 /* ------------------------------------------------------------------ */
 /*  Stat card                                                          */
@@ -444,8 +445,8 @@ function ValidityCard({
 /* ------------------------------------------------------------------ */
 
 function OwnerHomePage() {
+  const { user: ctxUser, profile, setProfile, loading: profileLoading } = useCurrentProfile();
   const [loading, setLoading] = useState(true);
-  const [profile, setProfile] = useState<Profile | null>(null);
   const [card, setCard] = useState<Card | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -461,16 +462,20 @@ function OwnerHomePage() {
     let activeChannel: any = null;
     let isMounted = true;
 
-    async function loadData(showLoading = false) {
-      if (showLoading) setLoading(true);
+    async function loadData(showLoading = false, forceProfileRefetch = false) {
+      if (showLoading && !profile) setLoading(true);
       const supabase = createClient();
-      const user = await getCurrentUser();
+      const user = ctxUser || (await getCurrentUser());
       if (!user || !isMounted) return;
 
-      // Fetch all data in parallel
+      const needProfile = forceProfileRefetch || !profile;
+
+      // Fetch page-specific data in parallel (only query profile if not already in context)
       const [profileRes, cardRes, reviewRes, employeeRes, connectionRes, reviewCountRes, branchTotal] =
         await Promise.all([
-          supabase.from("profiles").select("*").eq("id", user.id).single(),
+          needProfile
+            ? supabase.from("profiles").select("*").eq("id", user.id).single()
+            : Promise.resolve({ data: profile }),
           supabase
             .from("cards")
             .select("*")
@@ -503,7 +508,7 @@ function OwnerHomePage() {
 
       if (!isMounted) return;
 
-      if (profileRes.data) setProfile(profileRes.data as unknown as Profile);
+      if (needProfile && profileRes.data) setProfile(profileRes.data as unknown as Profile);
       if (cardRes.data) {
         const c = cardRes.data as unknown as Card;
         setCard(c);
@@ -561,12 +566,13 @@ function OwnerHomePage() {
       }
     }
 
-    loadData(true);
+    if (profileLoading && !ctxUser) return;
+    loadData(true, false);
 
     // Auto-sync when user returns to app/tab
     const onVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
-        loadData(false);
+        loadData(false, true);
       }
     };
     window.addEventListener("focus", onVisibilityOrFocus);
@@ -581,7 +587,8 @@ function OwnerHomePage() {
         supabase.removeChannel(activeChannel);
       }
     };
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileLoading, ctxUser?.id]);
 
   /* Loading skeleton */
   if (loading) {

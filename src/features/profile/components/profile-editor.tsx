@@ -8,6 +8,7 @@ import { businessTypeLabel } from "@/features/business-type/lib/business-types";
 import BusinessTypePicker from "@/features/business-type/components/business-type-picker";
 import { createClient } from "@/supabase/client";
 import { getCurrentUser } from "@/supabase/current-user";
+import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 import type { Profile, Review } from "@/supabase/database-types";
 import { initials } from "@/lib/utils";
 import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
@@ -78,7 +79,7 @@ type EditSection =
   | "customButtons";
 
 function OwnerProfilePage() {
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { user: ctxUser, profile, setProfile, loading: profileLoading } = useCurrentProfile();
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<EditSection>(null);
@@ -164,14 +165,17 @@ function OwnerProfilePage() {
     field: "logo_url" | "cover_url";
   } | null>(null);
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async (forceProfile = false) => {
     const supabase = createClient();
-    const user = await getCurrentUser();
+    const user = ctxUser || (await getCurrentUser());
     if (!user) return;
 
+    const needProfile = forceProfile || !profile;
     const [{ data: profileData }, { data: reviewData }, { data: cardData }] =
       await Promise.all([
-        supabase.from("profiles").select("*").eq("id", user.id).single(),
+        needProfile
+          ? supabase.from("profiles").select("*").eq("id", user.id).single()
+          : Promise.resolve({ data: profile }),
         supabase
           .from("reviews")
           .select("*")
@@ -184,16 +188,18 @@ function OwnerProfilePage() {
           .maybeSingle(),
       ]);
 
-    if (profileData) setProfile(profileData as unknown as Profile);
+    if (needProfile && profileData) setProfile(profileData as unknown as Profile);
     if (reviewData) setReviews(reviewData as unknown as Review[]);
     if (cardData)
       setCardSlug((cardData as { public_slug: string }).public_slug);
     setLoading(false);
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctxUser?.id, Boolean(profile)]);
 
   useEffect(() => {
+    if (profileLoading && !ctxUser) return;
     loadProfile();
-  }, [loadProfile]);
+  }, [loadProfile, profileLoading, ctxUser]);
 
   function startEdit(section: EditSection) {
     if (profile) setEditForm({ ...profile });
