@@ -134,6 +134,9 @@ export async function GET(request: Request) {
       };
     });
 
+    const url = new URL(request.url);
+    const countsOnly = url.searchParams.get("countsOnly") === "1";
+
     // 4. Calculate KPI statistics
     let underReviewCount = 0;
     let cardDesignedCount = 0;
@@ -165,6 +168,10 @@ export async function GET(request: Request) {
       deliveredCount,
       totalRevenue,
     };
+
+    if (countsOnly) {
+      return NextResponse.json({ stats });
+    }
 
     return NextResponse.json({ orders, stats });
   } catch (err: any) {

@@ -15,7 +15,8 @@ import { CompaniesTable } from "@/admin/widgets/companies-table/ui/CompaniesTabl
 import { CompanyFiltersBar } from "@/admin/features/company-filters/ui/CompanyFiltersBar";
 import { DeleteCompanyModal } from "@/admin/features/delete-company/ui/DeleteCompanyModal";
 import { AdminApiError, fetchAdminCompanies } from "@/admin/entities/company/api/company-api";
-import { fetchAdminOrders } from "@/admin/entities/order/api/order-api";
+import { fetchAdminOrderCounts } from "@/admin/entities/order/api/order-api";
+import { fetchAffiliateCounts } from "@/admin/entities/affiliate/api/affiliate-api";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 import type {
   Company,
@@ -214,16 +215,15 @@ export const AdminDashboardView: React.FC = () => {
   // leaks; the page still waits for the role check before showing anything.
   useEffect(() => {
     loadData();
-    fetchAdminOrders()
-      .then((res) => {
-        setPendingOrdersCount(res.stats?.underReviewCount || 0);
+    fetchAdminOrderCounts()
+      .then((stats) => {
+        setPendingOrdersCount(stats?.underReviewCount || 0);
       })
       .catch((e) => console.warn("Failed to load initial orders count:", e));
-    fetch("/api/admin/affiliate-requests", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.counts?.pending !== undefined) {
-          setPendingAffiliateCount(d.counts.pending);
+    fetchAffiliateCounts()
+      .then((counts) => {
+        if (counts?.pending !== undefined) {
+          setPendingAffiliateCount(counts.pending);
         }
       })
       .catch(() => {});
