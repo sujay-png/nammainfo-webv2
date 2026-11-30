@@ -49,9 +49,11 @@ export async function GET(request: Request) {
 
   try {
     const supabase = auth.adminSupabase;
-    // Team member lists are only sent when asked for (designer workspace);
-    // the admin list only needs counts, and the detail modal loads members itself.
-    const includeEmployees = new URL(request.url).searchParams.get("include") === "employees";
+    // Team member lists are only sent when asked for, or always to designers
+    // (their workspace needs them, so one request serves them). The admin list
+    // only needs counts, and the detail modal loads members itself.
+    const includeEmployees =
+      auth.role === "designer" || new URL(request.url).searchParams.get("include") === "employees";
 
     // Profiles, employees and cards are independent, so fetch them in parallel.
     const fetchProfiles = async (columns: string) =>
@@ -419,6 +421,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       companies,
       stats,
+      // Lets the client reuse this response where team members are needed.
+      includesEmployees: includeEmployees,
     });
   } catch (err: any) {
     console.error("[Admin API] Unexpected error:", err);
