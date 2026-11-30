@@ -19,6 +19,31 @@ import type { Branch } from "../types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const PUBLIC_PROFILE_COLUMNS =
+  "id, username, slug, owner_name, business_name, job_title, business_type, bio, phone, email, website, address, city, pincode, gst_number, google_place_id, maps_url, years_in_business, clients_served, coverage_area, avatar_url, logo_url, cover_url, brochure_url, theme, services, products, gallery, social_links, bank_accounts, testimonials, clients, custom_links, custom_buttons, subscription_plan, is_member, membership_expires_at, status";
+const PUBLIC_CARD_COLUMNS = "id, profile_id, public_slug, is_active";
+const PUBLIC_EMPLOYEE_COLUMNS =
+  "id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, branch_id, is_active, user_id";
+const PUBLIC_REVIEW_COLUMNS = "id, reviewer_name, rating, comment, created_at";
+const PUBLIC_BRANCH_COLUMNS =
+  "id, owner_id, slug, name, contact_person, contact_title, phone, whatsapp, email, address, city, pincode, maps_url, google_place_id, cover_url, logo_url, services, products, is_active, sort_order";
+
+async function selectProfileSingle(
+  supabase: ReturnType<typeof createCachedPublicClient>,
+  column: "username" | "id",
+  value: string
+): Promise<Profile | null> {
+  const res = await supabase
+    .from("profiles")
+    .select(PUBLIC_PROFILE_COLUMNS)
+    .eq(column, value)
+    .maybeSingle();
+  if (!res.error) return res.data as unknown as Profile | null;
+  // Older DB environments without custom_links/custom_buttons columns fall back cleanly.
+  const fallback = await supabase.from("profiles").select("*").eq(column, value).maybeSingle();
+  return fallback.data as unknown as Profile | null;
+}
+
 /** /<slug> → profile (+ card when found by card link). Username first, then card public_slug / id. */
 export const resolveOwner = cache(async (rawSlug: string) => {
   let slug = rawSlug;
@@ -30,27 +55,27 @@ export const resolveOwner = cache(async (rawSlug: string) => {
   }
   const supabase = createCachedPublicClient();
 
-  const { data: byUsername } = await supabase.from("profiles").select("*").eq("username", slug).maybeSingle();
-  if (byUsername) return { profile: byUsername as unknown as Profile, card: null as Card | null };
+  const byUsername = await selectProfileSingle(supabase, "username", slug);
+  if (byUsername) return { profile: byUsername, card: null as Card | null };
 
   const { data: cardData } = await supabase
     .from("cards")
-    .select("*")
+    .select(PUBLIC_CARD_COLUMNS)
     .eq(UUID_RE.test(slug) ? "id" : "public_slug", slug)
     .maybeSingle();
-  const card = cardData as Card | null;
+  const card = cardData as unknown as Card | null;
   if (!card || !card.is_active) return null;
 
-  const { data: profileData } = await supabase.from("profiles").select("*").eq("id", card.profile_id).maybeSingle();
+  const profileData = await selectProfileSingle(supabase, "id", card.profile_id);
   if (!profileData) return null;
-  return { profile: profileData as unknown as Profile, card };
+  return { profile: profileData, card };
 });
 
 /** Active branches of a business, in the owner's order. */
 export const getBranches = cache(async (ownerId: string): Promise<Branch[]> => {
   const { data, error } = await createCachedPublicClient()
     .from("branches")
-    .select("*")
+    .select(PUBLIC_BRANCH_COLUMNS)
     .eq("owner_id", ownerId)
     .eq("is_active", true)
     .order("sort_order")
@@ -68,7 +93,7 @@ export const findBranch = cache(async (ownerId: string, slug: string): Promise<B
 export const findEmployee = cache(async (ownerId: string, slug: string): Promise<Employee | null> => {
   const { data } = await createCachedPublicClient()
     .from("employees")
-    .select("*")
+    .select(PUBLIC_EMPLOYEE_COLUMNS)
     .eq("owner_id", ownerId)
     .eq("slug", slug)
     .eq("is_active", true)
@@ -83,14 +108,19 @@ export const loadPageData = cache(async (ownerId: string, knownCard: Card | null
   const [{ data: cardData }, { data: reviewsData }, { data: employeesData }] = await Promise.all([
     knownCard
       ? Promise.resolve({ data: knownCard })
-      : supabase.from("cards").select("*").eq("profile_id", ownerId).eq("is_active", true).maybeSingle(),
+      : supabase.from("cards").select(PUBLIC_CARD_COLUMNS).eq("profile_id", ownerId).eq("is_active", true).maybeSingle(),
     supabase
       .from("reviews")
-      .select("*")
+      .select(PUBLIC_REVIEW_COLUMNS)
       .eq("profile_id", ownerId)
       .order("created_at", { ascending: false })
       .limit(10),
-    supabase.from("employees").select("*").eq("owner_id", ownerId).eq("is_active", true).order("created_at"),
+    supabase
+      .from("employees")
+      .select(PUBLIC_EMPLOYEE_COLUMNS)
+      .eq("owner_id", ownerId)
+      .eq("is_active", true)
+      .order("created_at"),
   ]);
   return {
     card: cardData as Card | null,

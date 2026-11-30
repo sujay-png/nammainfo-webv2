@@ -1,3 +1,4 @@
+import Image from "next/image";
 import type { Profile } from "@/supabase/database-types";
 
 function initials(name: string | null) {
@@ -23,11 +24,14 @@ export default function CardPreview({ profile }: { profile: Profile }) {
 
       <div className="relative mt-10 flex items-center gap-4">
         {profile.avatar_url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <Image
             src={profile.avatar_url}
             alt={profile.owner_name ?? "Profile photo"}
+            width={64}
+            height={64}
+            sizes="64px"
             className="h-16 w-16 rounded-2xl object-cover ring-1 ring-white/15"
+            priority
           />
         ) : (
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-lg font-semibold ring-1 ring-white/15">
