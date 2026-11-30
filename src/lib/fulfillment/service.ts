@@ -116,7 +116,14 @@ export async function createStaffNotificationBatch(
       }));
 
     if (toInsert.length === 0) return 0;
-    await admin.from("staff_notifications").insert(toInsert);
+    // Skip rows another sweep inserted meanwhile instead of failing the whole batch.
+    const { error: insertError } = await admin
+      .from("staff_notifications")
+      .upsert(toInsert, { onConflict: "dedupe_key", ignoreDuplicates: true });
+    if (insertError) {
+      console.warn("[Fulfillment] Batch notification insert failed:", insertError.message);
+      return 0;
+    }
     return toInsert.length;
   } catch (err) {
     console.warn("[Fulfillment] Batch notification insert skipped:", err);

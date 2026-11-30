@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
 import { resolveSessionRole } from "@/admin/shared/lib/admin-auth";
 import type { createAdminClient } from "@/supabase/admin";
 import { runScheduledAlertSweep } from "@/lib/fulfillment/service";
@@ -18,6 +19,8 @@ function triggerBackgroundSweep(admin: ReturnType<typeof createAdminClient>) {
     .finally(() => {
       sweepPromise = null;
     });
+  // Keep the serverless function alive until the sweep finishes (no-op off Vercel).
+  waitUntil(sweepPromise);
 }
 
 export async function GET(request: Request) {

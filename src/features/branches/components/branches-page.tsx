@@ -74,7 +74,7 @@ function OwnerBranchesPage() {
   }, [ctxUser?.id, Boolean(profile)]);
 
   useEffect(() => {
-    if (profileLoading && !ctxUser) return;
+    if (profileLoading) return; // wait for the shared profile so it is not fetched twice
     load();
   }, [load, profileLoading, ctxUser]);
 

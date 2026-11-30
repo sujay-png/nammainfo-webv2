@@ -566,7 +566,7 @@ function OwnerHomePage() {
       }
     }
 
-    if (profileLoading && !ctxUser) return;
+    if (profileLoading) return; // wait for the shared profile so it is not fetched twice
     loadData(true, false);
 
     // Auto-sync when user returns to app/tab
