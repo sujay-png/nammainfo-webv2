@@ -6,6 +6,11 @@ import { getMembership } from "@/lib/membership";
 
 export const dynamic = "force-dynamic";
 
+const COMPANY_DETAIL_PROFILE_COLUMNS =
+  "id, is_admin, role, subscription_plan, is_member, status, subscription_started_at, membership_expires_at, trial_approved_at, purchased_id_count, card_process, referred_by, referred_by_code, default_card_template_url, next_followup_at, next_followup_note, business_name, owner_name, email, phone, username, slug, created_at, avatar_url, logo_url, trial_status, trial_coupon_code, trial_requested_at, trial_extension_days, trial_follow_up_milestone, trial_follow_up_status, trial_follow_up_notes";
+const COMPANY_DETAIL_EMPLOYEE_COLUMNS =
+  "id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, is_active, plan, status, subscription_started_at, subscription_expires_at, created_at";
+
 export async function GET(
   request: Request,
   { params }: { params: { id: string } }
@@ -22,14 +27,19 @@ export async function GET(
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
     // 1. Fetch profile (by UUID or slug/username)
-    let profileQuery = supabase.from("profiles").select("*");
-    if (isUuid) {
-      profileQuery = profileQuery.eq("id", id);
-    } else {
-      profileQuery = profileQuery.or(`slug.eq.${id},username.eq.${id}`);
-    }
+    const buildProfileQuery = (cols: string) => {
+      const q = supabase.from("profiles").select(cols);
+      return isUuid ? q.eq("id", id) : q.or(`slug.eq.${id},username.eq.${id}`);
+    };
 
-    const { data: p, error: profileErr } = await profileQuery.maybeSingle();
+    const profileRes = await buildProfileQuery(COMPANY_DETAIL_PROFILE_COLUMNS).maybeSingle();
+    let p: any = profileRes.data;
+    let profileErr = profileRes.error;
+    if (profileErr && /column|schema cache/i.test(profileErr.message || "")) {
+      const fallback = await buildProfileQuery("*").maybeSingle();
+      p = fallback.data;
+      profileErr = fallback.error;
+    }
 
     if (profileErr || !p) {
       return NextResponse.json(
@@ -45,15 +55,56 @@ export async function GET(
       );
     }
 
-    // Fetch employees by profile id
-    const { data: rawEmployees, error: employeesError } = await supabase
-      .from("employees")
-      .select("*")
-      .eq("owner_id", p.id)
-      .order("created_at", { ascending: true });
+    // 2. Fetch employees, legacy card_process fallback note, and partner profile in parallel
+    let cardProcess = (p.card_process && typeof p.card_process === "object") ? p.card_process : {};
+    const needsCardProcessNote = Object.keys(cardProcess).length === 0;
 
-    if (employeesError) {
-      console.warn("[Admin API] Failed fetching employees:", employeesError.message);
+    const [empRes, adminNotesRes, partnerRes] = await Promise.all([
+      supabase
+        .from("employees")
+        .select(COMPANY_DETAIL_EMPLOYEE_COLUMNS)
+        .eq("owner_id", p.id)
+        .order("created_at", { ascending: true }),
+      needsCardProcessNote
+        ? supabase
+            .from("profile_admin_notes")
+            .select("follow_up_notes")
+            .eq("profile_id", p.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      p.referred_by
+        ? supabase
+            .from("profiles")
+            .select("business_name, owner_name, email")
+            .eq("id", p.referred_by)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+
+    let rawEmployees: any[] | null = empRes.data as any[] | null;
+    if (empRes.error && /column|schema cache/i.test(empRes.error.message || "")) {
+      const fallbackEmp = await supabase
+        .from("employees")
+        .select("*")
+        .eq("owner_id", p.id)
+        .order("created_at", { ascending: true });
+      rawEmployees = fallbackEmp.data as any[] | null;
+    } else if (empRes.error) {
+      console.warn("[Admin API] Failed fetching employees:", empRes.error.message);
+    }
+
+    if (needsCardProcessNote && adminNotesRes.data?.follow_up_notes?.startsWith("__CARD_PROCESS_JSON__:")) {
+      try {
+        cardProcess = JSON.parse(adminNotesRes.data.follow_up_notes.replace("__CARD_PROCESS_JSON__:", ""));
+      } catch {
+        cardProcess = {};
+      }
+    }
+
+    let referredByName: string | null = null;
+    if (partnerRes.data) {
+      referredByName =
+        partnerRes.data.business_name || partnerRes.data.owner_name || partnerRes.data.email || "Partner";
     }
 
     // Free Trial & Pro Determination (consistent with companies list endpoint)
@@ -148,35 +199,6 @@ export async function GET(
         expiresAt = latestEmployeeExpiry;
       } else if (p.created_at) {
         expiresAt = new Date(new Date(p.created_at).getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
-      }
-    }
-
-    let cardProcess = (p.card_process && typeof p.card_process === "object") ? p.card_process : {};
-    if (Object.keys(cardProcess).length === 0) {
-      const { data: adminNotes } = await supabase
-        .from("profile_admin_notes")
-        .select("follow_up_notes")
-        .eq("profile_id", p.id)
-        .maybeSingle();
-      if (adminNotes?.follow_up_notes?.startsWith("__CARD_PROCESS_JSON__:")) {
-        try {
-          cardProcess = JSON.parse(adminNotes.follow_up_notes.replace("__CARD_PROCESS_JSON__:", ""));
-        } catch {
-          cardProcess = {};
-        }
-      }
-    }
-
-    let referredByName: string | null = null;
-    if (p.referred_by) {
-      const { data: partnerProf } = await supabase
-        .from("profiles")
-        .select("business_name, owner_name, email")
-        .eq("id", p.referred_by)
-        .maybeSingle();
-      if (partnerProf) {
-        referredByName =
-          partnerProf.business_name || partnerProf.owner_name || partnerProf.email || "Partner";
       }
     }
 
