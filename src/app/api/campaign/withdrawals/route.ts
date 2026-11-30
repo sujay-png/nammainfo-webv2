@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
 
@@ -12,11 +13,15 @@ export async function GET(request: Request) {
     }
 
     const admin = auth.adminSupabase;
-    const { data: withdrawals, error } = await admin
-      .from("campaign_withdrawals")
-      .select("id, amount, payout_method, account_details, status, notes, created_at, transferred_at")
-      .eq("campaign_manager_id", auth.userId)
-      .order("created_at", { ascending: false });
+    const { data: withdrawals, error } = await fetchAllRows((from, to) =>
+      admin
+        .from("campaign_withdrawals")
+        .select("id, amount, payout_method, account_details, status, notes, created_at, transferred_at")
+        .eq("campaign_manager_id", auth.userId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to)
+    );
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

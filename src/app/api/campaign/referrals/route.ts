@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
 
@@ -15,12 +16,35 @@ export async function GET(request: Request) {
     const managerProfile = auth.profile;
     const userId = auth.userId;
 
-    // 1. Fetch all referrals for this manager
-    const { data: rawReferrals, error: refError } = await admin
-      .from("referrals")
-      .select("*")
-      .eq("campaign_manager_id", userId)
-      .order("created_at", { ascending: false });
+    // 1. Fetch referrals (paged, explicit columns), withdrawals (paged) and employee link in parallel
+    const [{ data: rawReferrals, error: refError }, { data: withdrawals }, { data: empRow }] =
+      await Promise.all([
+        fetchAllRows((from, to) =>
+          admin
+            .from("referrals")
+            .select(
+              "id, referred_user_id, coupon_code, source, status, amount_pending, amount_converted, amount_transferred, converted_at, renewal_count, created_at"
+            )
+            .eq("campaign_manager_id", userId)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to)
+        ),
+        fetchAllRows((from, to) =>
+          admin
+            .from("campaign_withdrawals")
+            .select("amount, status")
+            .eq("campaign_manager_id", userId)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to)
+        ),
+        admin
+          .from("employees")
+          .select("id, name, slug, owner_id, branch_id")
+          .eq("user_id", userId)
+          .maybeSingle(),
+      ]);
 
     if (refError) {
       console.error("[Campaign Referrals API] Error fetching referrals:", refError);
@@ -28,43 +52,54 @@ export async function GET(request: Request) {
     }
 
     const referrals = rawReferrals || [];
-    const refereeUserIds = referrals.map((r) => r.referred_user_id);
+    const refereeUserIds = referrals.map((r: any) => r.referred_user_id);
 
-    // 2. Fetch profiles of referee users
+    // 2. Fetch referee profiles, referee employees, and partner owner/branch details in parallel
     let profileMap = new Map<string, any>();
     let employeesMap = new Map<string, any[]>();
 
-    if (refereeUserIds.length > 0) {
-      const { data: profiles } = await admin
-        .from("profiles")
-        .select(
-          "id, business_name, owner_name, email, phone, address, city, pincode, gst_number, website, avatar_url, subscription_plan, membership_expires_at, subscription_started_at, status, trial_status, trial_approved_at, card_process, created_at, slug, username"
-        )
-        .in("id", refereeUserIds);
+    const [{ data: profiles }, { data: employees }, { data: ownerProf }, { data: empBranch }] =
+      await Promise.all([
+        refereeUserIds.length > 0
+          ? admin
+              .from("profiles")
+              .select(
+                "id, business_name, owner_name, email, phone, address, city, pincode, gst_number, website, avatar_url, subscription_plan, membership_expires_at, subscription_started_at, status, trial_status, trial_approved_at, card_process, created_at, slug, username"
+              )
+              .in("id", refereeUserIds)
+          : Promise.resolve({ data: [] as any[] }),
+        refereeUserIds.length > 0
+          ? admin
+              .from("employees")
+              .select("id, owner_id, name, designation, phone, email, is_active, status, plan")
+              .in("owner_id", refereeUserIds)
+          : Promise.resolve({ data: [] as any[] }),
+        empRow?.owner_id
+          ? admin
+              .from("profiles")
+              .select("slug, username, business_name")
+              .eq("id", empRow.owner_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null as any }),
+        empRow?.branch_id
+          ? admin
+              .from("branches")
+              .select("slug")
+              .eq("id", empRow.branch_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null as any }),
+      ]);
 
-      if (profiles) {
-        profiles.forEach((p) => profileMap.set(p.id, p));
-      }
-
-      const { data: employees } = await admin
-        .from("employees")
-        .select("id, owner_id, name, designation, phone, email, is_active, status, plan")
-        .in("owner_id", refereeUserIds);
-
-      if (employees) {
-        employees.forEach((emp) => {
-          const list = employeesMap.get(emp.owner_id) || [];
-          list.push(emp);
-          employeesMap.set(emp.owner_id, list);
-        });
-      }
+    if (profiles) {
+      profiles.forEach((p: any) => profileMap.set(p.id, p));
     }
-
-    // 3. Fetch withdrawals to determine total transferred
-    const { data: withdrawals } = await admin
-      .from("campaign_withdrawals")
-      .select("amount, status")
-      .eq("campaign_manager_id", userId);
+    if (employees) {
+      employees.forEach((emp: any) => {
+        const list = employeesMap.get(emp.owner_id) || [];
+        list.push(emp);
+        employeesMap.set(emp.owner_id, list);
+      });
+    }
 
     let totalTransferred = 0;
     let pendingWithdrawalTotal = 0;
@@ -212,30 +247,11 @@ export async function GET(request: Request) {
     let employeeDisplayName: string | null = null;
     let isEmployeePartner = managerProfile.account_type === "employee";
 
-    const { data: empRow } = await admin
-      .from("employees")
-      .select("id, name, slug, owner_id, branch_id")
-      .eq("user_id", userId)
-      .maybeSingle();
-
     if (empRow) {
       isEmployeePartner = true;
       employeeDisplayName = empRow.name;
-      const { data: ownerProf } = await admin
-        .from("profiles")
-        .select("slug, username, business_name")
-        .eq("id", empRow.owner_id)
-        .maybeSingle();
       const ownerSeg = ownerProf?.username || ownerProf?.slug;
-      let branchSeg: string | null = null;
-      if (empRow.branch_id) {
-        const { data: b } = await admin
-          .from("branches")
-          .select("slug")
-          .eq("id", empRow.branch_id)
-          .maybeSingle();
-        branchSeg = b?.slug || null;
-      }
+      const branchSeg = empBranch?.slug || null;
       if (ownerSeg && empRow.slug) {
         managerPublicSlug = branchSeg
           ? `${ownerSeg}/${branchSeg}/${empRow.slug}`

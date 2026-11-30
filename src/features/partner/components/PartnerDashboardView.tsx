@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/supabase/client";
@@ -209,6 +209,7 @@ export function PartnerDashboardView() {
 
   // Filters & sorting
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [statusFilter, setStatusFilter] = useState<"all" | "trial" | "pro" | "free" | "expired">("all");
   const [sortBy, setSortBy] = useState<"recently_added" | "a_z" | "z_a" | "expiring_soon">("recently_added");
 
@@ -301,14 +302,15 @@ export function PartnerDashboardView() {
     router.push("/partner/login");
   };
 
-  // Fetch referrals, KPIs & active coupon
+  // Fetch referrals, KPIs, active coupons & withdrawals in parallel
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [refRes, couponRes] = await Promise.all([
+      const [refRes, couponRes, withdrawRes] = await Promise.all([
         fetch("/api/campaign/referrals"),
         fetch("/api/campaign/coupon"),
+        fetch("/api/campaign/withdrawals"),
       ]);
 
       if (refRes.status === 401 || refRes.status === 403) {
@@ -316,12 +318,18 @@ export function PartnerDashboardView() {
         return;
       }
 
-      const refData = await refRes.json();
-      const couponData = await couponRes.json();
+      const [refData, couponData, withdrawData] = await Promise.all([
+        refRes.json(),
+        couponRes.json(),
+        withdrawRes.json().catch(() => ({})),
+      ]);
 
       if (refData.error) throw new Error(refData.error);
 
       setReferrals(refData.referrals || []);
+      if (withdrawData?.withdrawals) {
+        setWithdrawals(withdrawData.withdrawals);
+      }
       setKpis(refData.kpis || {
         totalUsers: 0,
         upcomingRenewalsCount: 0,
@@ -372,7 +380,6 @@ export function PartnerDashboardView() {
 
   useEffect(() => {
     loadData();
-    loadWithdrawals();
   }, []);
 
   // Dynamic Notifications: Signups, 30/60/90-Day Follow-ups, Expirations & Payouts
@@ -528,8 +535,8 @@ export function PartnerDashboardView() {
         if (statusFilter === "free" && r.userPlan !== "free") return false;
         if (statusFilter === "expired" && r.userPlan !== "expired") return false;
 
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
+        if (deferredSearchQuery.trim()) {
+          const q = deferredSearchQuery.toLowerCase();
           const matchName =
             (r.businessName || "").toLowerCase().includes(q) ||
             (r.ownerName || "").toLowerCase().includes(q);
@@ -556,7 +563,7 @@ export function PartnerDashboardView() {
         }
         return 0;
       });
-  }, [referrals, statusFilter, searchQuery, sortBy]);
+  }, [referrals, statusFilter, deferredSearchQuery, sortBy]);
 
   // Generate / Update Coupon Code for a specific tier (200 | 300 | 500)
   const handleSaveCoupon = async (tier: CouponDiscountTier, e: React.FormEvent): Promise<boolean> => {
