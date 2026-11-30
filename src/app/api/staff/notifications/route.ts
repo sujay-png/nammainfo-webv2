@@ -53,6 +53,21 @@ async function resolveSessionRole() {
   };
 }
 
+const SWEEP_THROTTLE_MS = 15 * 60 * 1000;
+let lastSweepAt = 0;
+let sweepPromise: Promise<unknown> | null = null;
+
+function triggerBackgroundSweep(admin: ReturnType<typeof createAdminClient>) {
+  const now = Date.now();
+  if (sweepPromise || now - lastSweepAt < SWEEP_THROTTLE_MS) return;
+  lastSweepAt = now;
+  sweepPromise = runScheduledAlertSweep(admin)
+    .catch((err) => console.warn("[Staff Notifications] Background sweep warning:", err))
+    .finally(() => {
+      sweepPromise = null;
+    });
+}
+
 export async function GET(request: Request) {
   const ctx = await resolveSessionRole();
   if (!ctx) {
@@ -62,13 +77,16 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const sweep = url.searchParams.get("sweep") === "1";
+    // Start throttled sweep asynchronously without blocking the notifications response
     if (sweep && (ctx.role === "admin" || ctx.role === "partner")) {
-      await runScheduledAlertSweep(ctx.admin);
+      triggerBackgroundSweep(ctx.admin);
     }
 
     let query = ctx.admin
       .from("staff_notifications")
-      .select("*")
+      .select(
+        "id, recipient_role, event_type, severity, title, message, entity_type, entity_id, profile_id, is_read, created_at"
+      )
       .eq("recipient_role", ctx.role)
       .order("created_at", { ascending: false })
       .limit(200);

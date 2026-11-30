@@ -48,10 +48,10 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   const [modalSearch, setModalSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const fetchNotifications = useCallback(async (runSweep = false) => {
+  const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch(`/api/staff/notifications${runSweep ? "?sweep=1" : ""}`, {
+      const res = await fetch("/api/staff/notifications", {
         cache: "no-store",
       });
       if (!res.ok) return;
@@ -66,9 +66,43 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   }, []);
 
   useEffect(() => {
-    fetchNotifications(enableSweep);
-    const interval = setInterval(() => fetchNotifications(false), 60_000);
-    return () => clearInterval(interval);
+    fetchNotifications();
+    // Kick off non-blocking throttled sweep lazily after initial notifications render
+    let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+    if (enableSweep) {
+      sweepTimer = setTimeout(() => {
+        if (document.visibilityState === "visible") {
+          fetch("/api/staff/notifications?sweep=1", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (data?.notifications) {
+                setNotifications(data.notifications);
+                setUnreadCount(Number(data.unreadCount || 0));
+              }
+            })
+            .catch(() => {});
+        }
+      }, 2500);
+    }
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchNotifications();
+      }
+    }, 60_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        fetchNotifications();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      if (sweepTimer) clearTimeout(sweepTimer);
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [fetchNotifications, enableSweep]);
 
   useEffect(() => {
@@ -149,7 +183,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
           onClick={() => {
             const next = !open;
             setOpen(next);
-            if (next) fetchNotifications(false);
+            if (next) fetchNotifications();
           }}
           className="relative flex h-8 w-8 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors cursor-pointer"
           title={title}
