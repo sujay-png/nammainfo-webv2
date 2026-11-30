@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { Loader2, Shield } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { AdminHeader } from "@/admin/widgets/admin-header/ui/AdminHeader";
@@ -11,18 +12,9 @@ import {
   type AdminViewFilter,
 } from "@/admin/widgets/kpi-metrics/ui/KpiMetricsGrid";
 import { CompaniesTable } from "@/admin/widgets/companies-table/ui/CompaniesTable";
-import { UpcomingRenewalsTable } from "@/admin/widgets/upcoming-renewals/ui/UpcomingRenewalsTable";
-import { ExpiredCardsTable } from "@/admin/widgets/expired-cards/ui/ExpiredCardsTable";
-import { FreeTrialsTable } from "@/admin/widgets/free-trials/ui/FreeTrialsTable";
 import { CompanyFiltersBar } from "@/admin/features/company-filters/ui/CompanyFiltersBar";
-import { CompanyDetailModal } from "@/admin/widgets/company-detail-modal/ui/CompanyDetailModal";
 import { DeleteCompanyModal } from "@/admin/features/delete-company/ui/DeleteCompanyModal";
-import { AdminOrdersView } from "@/admin/views/AdminOrdersView";
-import { DesignerDashboardView } from "@/admin/views/DesignerDashboardView";
-import { StaffAccountsView } from "@/admin/widgets/staff-accounts/ui/StaffAccountsView";
-import { AdminCampaignsView } from "@/admin/views/AdminCampaignsView";
-import { AffiliateRequestsView } from "@/admin/views/AffiliateRequestsView";
-import { fetchAdminCompanies } from "@/admin/entities/company/api/company-api";
+import { AdminApiError, fetchAdminCompanies } from "@/admin/entities/company/api/company-api";
 import { fetchAdminOrders } from "@/admin/entities/order/api/order-api";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 import type {
@@ -30,6 +22,23 @@ import type {
   AdminStats,
   CompanyFilters,
 } from "@/admin/entities/company/model/types";
+
+// Everything not on the default overview screen is split into its own chunk
+// and only downloaded when that tab / view / modal is first shown.
+const TabLoading = () => (
+  <div className="flex flex-1 items-center justify-center p-10">
+    <Loader2 size={20} className="animate-spin text-[var(--muted-foreground)]" />
+  </div>
+);
+const AdminOrdersView = dynamic(() => import("@/admin/views/AdminOrdersView").then((m) => m.AdminOrdersView), { loading: TabLoading });
+const DesignerDashboardView = dynamic(() => import("@/admin/views/DesignerDashboardView").then((m) => m.DesignerDashboardView), { loading: TabLoading });
+const StaffAccountsView = dynamic(() => import("@/admin/widgets/staff-accounts/ui/StaffAccountsView").then((m) => m.StaffAccountsView), { loading: TabLoading });
+const AdminCampaignsView = dynamic(() => import("@/admin/views/AdminCampaignsView").then((m) => m.AdminCampaignsView), { loading: TabLoading });
+const AffiliateRequestsView = dynamic(() => import("@/admin/views/AffiliateRequestsView").then((m) => m.AffiliateRequestsView), { loading: TabLoading });
+const UpcomingRenewalsTable = dynamic(() => import("@/admin/widgets/upcoming-renewals/ui/UpcomingRenewalsTable").then((m) => m.UpcomingRenewalsTable), { loading: TabLoading });
+const ExpiredCardsTable = dynamic(() => import("@/admin/widgets/expired-cards/ui/ExpiredCardsTable").then((m) => m.ExpiredCardsTable), { loading: TabLoading });
+const FreeTrialsTable = dynamic(() => import("@/admin/widgets/free-trials/ui/FreeTrialsTable").then((m) => m.FreeTrialsTable), { loading: TabLoading });
+const CompanyDetailModal = dynamic(() => import("@/admin/widgets/company-detail-modal/ui/CompanyDetailModal").then((m) => m.CompanyDetailModal), { ssr: false });
 
 const VIEWED_STORAGE_KEY = "nammainfo_admin_viewed_companies";
 // Highlight new accounts created in the last 5 days until viewed
@@ -187,32 +196,38 @@ export const AdminDashboardView: React.FC = () => {
         prev ? loadedCompanies.find((c) => c.id === prev.id) || prev : null
       );
     } catch (err: any) {
+      // Not signed in: go to login. 403 (signed in, not staff) is shown by the auth check.
+      if (err instanceof AdminApiError && err.status === 401) {
+        router.replace(getLoginUrl());
+        return;
+      }
       console.error("Failed to load admin companies:", err);
     } finally {
       if (!options?.silent) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [router, getLoginUrl]);
 
+  // Start loading data right away, in parallel with the client-side role
+  // check above. The API routes check staff access themselves, so nothing
+  // leaks; the page still waits for the role check before showing anything.
   useEffect(() => {
-    if (!authLoading && !unauthorizedEmail) {
-      loadData();
-      fetchAdminOrders()
-        .then((res) => {
-          setPendingOrdersCount(res.stats?.underReviewCount || 0);
-        })
-        .catch((e) => console.warn("Failed to load initial orders count:", e));
-      fetch("/api/admin/affiliate-requests", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.counts?.pending !== undefined) {
-            setPendingAffiliateCount(d.counts.pending);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [authLoading, unauthorizedEmail, loadData]);
+    loadData();
+    fetchAdminOrders()
+      .then((res) => {
+        setPendingOrdersCount(res.stats?.underReviewCount || 0);
+      })
+      .catch((e) => console.warn("Failed to load initial orders count:", e));
+    fetch("/api/admin/affiliate-requests", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.counts?.pending !== undefined) {
+          setPendingAffiliateCount(d.counts.pending);
+        }
+      })
+      .catch(() => {});
+  }, [loadData]);
 
   // Sign out handler
   const handleSignOut = async () => {
@@ -559,7 +574,8 @@ export const AdminDashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* Drill-down Modal */}
+      {/* Drill-down Modal (chunk loads the first time a company is opened) */}
+      {(isDetailOpen || selectedCompany) && (
       <CompanyDetailModal
         isOpen={isDetailOpen}
         onClose={() => {
@@ -571,6 +587,7 @@ export const AdminDashboardView: React.FC = () => {
         onUpdateCompany={handleUpdateCompanyLocally}
         userRole={userRole}
       />
+      )}
 
       {/* Delete Confirmation Modal */}
       <DeleteCompanyModal

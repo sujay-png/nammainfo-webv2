@@ -54,12 +54,19 @@ export async function saveAdminNotes(db: Db, profileId: string, patch: AdminNote
 export async function loadAdminNotes(db: Db, profileIds: string[]): Promise<Map<string, AdminNotes>> {
   const map = new Map<string, AdminNotes>();
   if (profileIds.length === 0) return map;
-  for (let i = 0; i < profileIds.length; i += 500) {
-    const { data, error } = await db
-      .from("profile_admin_notes")
-      .select("profile_id, trial_follow_up_milestone, trial_follow_up_status, trial_follow_up_notes, follow_up_status, follow_up_notes")
-      .in("profile_id", profileIds.slice(i, i + 500));
-    if (error) return map; // table not there yet: callers use profile columns
+  // Chunks of 500 ids keep the request URL short; fetch the chunks in parallel.
+  const chunks: string[][] = [];
+  for (let i = 0; i < profileIds.length; i += 500) chunks.push(profileIds.slice(i, i + 500));
+  const results = await Promise.all(
+    chunks.map((ids) =>
+      db
+        .from("profile_admin_notes")
+        .select("profile_id, trial_follow_up_milestone, trial_follow_up_status, trial_follow_up_notes, follow_up_status, follow_up_notes")
+        .in("profile_id", ids)
+    )
+  );
+  for (const { data, error } of results as Array<{ data: any[] | null; error: unknown }>) {
+    if (error) return new Map(); // table not there yet: callers use profile columns
     for (const r of data ?? []) {
       map.set(r.profile_id, {
         trialFollowUpMilestone: Number(r.trial_follow_up_milestone ?? 0),

@@ -10,30 +10,48 @@ export interface CompaniesResponse {
   stats: AdminStats;
 }
 
-let companiesCache: { data: CompaniesResponse; timestamp: number } | null = null;
+/** Error from an admin API call, carrying the HTTP status (401/403 = not signed in / not staff). */
+export class AdminApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = "AdminApiError";
+  }
+}
+
+// Two cache entries: the plain list, and the list with team members
+// (`includeEmployees`, used by the designer workspace).
+const companiesCache = new Map<"plain" | "withEmployees", { data: CompaniesResponse; timestamp: number }>();
 const COMPANIES_CACHE_TTL_MS = 30_000; // 30 seconds in-memory cache
 
 export function invalidateCompaniesCache() {
-  companiesCache = null;
+  companiesCache.clear();
 }
 
-export async function fetchAdminCompanies(forceRefresh = false): Promise<CompaniesResponse> {
-  if (!forceRefresh && companiesCache && Date.now() - companiesCache.timestamp < COMPANIES_CACHE_TTL_MS) {
-    return companiesCache.data;
+export async function fetchAdminCompanies(
+  forceRefresh = false,
+  options?: { includeEmployees?: boolean }
+): Promise<CompaniesResponse> {
+  const key = options?.includeEmployees ? "withEmployees" : "plain";
+  const cached = companiesCache.get(key);
+  if (!forceRefresh && cached && Date.now() - cached.timestamp < COMPANIES_CACHE_TTL_MS) {
+    return cached.data;
   }
 
-  const res = await fetch("/api/admin/companies", {
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-  });
+  const res = await fetch(
+    options?.includeEmployees ? "/api/admin/companies?include=employees" : "/api/admin/companies",
+    {
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+    }
+  );
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || "Failed to load companies");
+    throw new AdminApiError(errorData.error || "Failed to load companies", res.status);
   }
 
   const data: CompaniesResponse = await res.json();
-  companiesCache = { data, timestamp: Date.now() };
+  companiesCache.set(key, { data, timestamp: Date.now() });
   return data;
 }
 

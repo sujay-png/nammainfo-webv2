@@ -7,6 +7,40 @@ import { getMembership } from "@/lib/membership";
 
 export const dynamic = "force-dynamic";
 
+// Supabase caps every query at 1,000 rows by default, so large tables are
+// read in pages of this size until a short page comes back.
+const PAGE_SIZE = 1000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PageResult = { data: any[] | null; error: { message: string } | null };
+
+async function fetchAllRows(buildPage: (from: number, to: number) => PromiseLike<PageResult>): Promise<PageResult> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await buildPage(from, from + PAGE_SIZE - 1);
+    if (error) return { data: rows.length ? rows : null, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) break;
+  }
+  return { data: rows, error: null };
+}
+
+// Only the profile columns this route reads (the list, plan rules in
+// lib/membership, and lib/profile-completion). If one is missing in some
+// environment, the route falls back to "*".
+const PROFILE_COLUMNS = [
+  "id", "email", "is_admin", "role", "account_type", "status", "created_at",
+  "business_name", "owner_name", "username", "slug", "phone", "address", "bio",
+  "avatar_url", "logo_url", "cover_url", "services", "products", "social_links",
+  "subscription_plan", "is_member", "membership_expires_at", "subscription_started_at", "purchased_id_count",
+  "trial_status", "trial_coupon_code", "trial_requested_at", "trial_approved_at", "trial_extension_days",
+  "trial_follow_up_milestone", "trial_follow_up_status", "trial_follow_up_notes",
+  "follow_up_status", "follow_up_notes", "card_process",
+  "is_campaign_manager", "referred_by", "referred_by_code",
+  "default_card_template_url", "next_followup_at", "next_followup_note",
+].join(", ");
+
 export async function GET(request: Request) {
   const auth = await requireStaffAuth(request);
   if (!auth.authorized) {
@@ -15,13 +49,45 @@ export async function GET(request: Request) {
 
   try {
     const supabase = auth.adminSupabase;
+    // Team member lists are only sent when asked for (designer workspace);
+    // the admin list only needs counts, and the detail modal loads members itself.
+    const includeEmployees = new URL(request.url).searchParams.get("include") === "employees";
 
-    // 1. Fetch all profiles
-    const { data: profiles, error: profilesError } = await supabase
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false });
+    // Profiles, employees and cards are independent, so fetch them in parallel.
+    const fetchProfiles = async (columns: string) =>
+      fetchAllRows((from, to) =>
+        supabase
+          .from("profiles")
+          .select(columns)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to)
+      );
 
+    const [profilesResult, employeesResult, cardsResult] = await Promise.all([
+      fetchProfiles(PROFILE_COLUMNS).then(async (res) => {
+        if (!res.error) return res;
+        console.warn("[Admin API] Column select failed, falling back to *:", res.error.message);
+        return fetchProfiles("*");
+      }),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("employees")
+          .select("id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, is_active, is_premium, subscription_started_at, subscription_expires_at, status, created_at")
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("cards")
+          .select("id, profile_id, is_active, is_lost")
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
+    ]);
+
+    const { data: profiles, error: profilesError } = profilesResult;
     if (profilesError) {
       console.error("[Admin API] Error fetching profiles:", profilesError);
       return NextResponse.json(
@@ -30,12 +96,7 @@ export async function GET(request: Request) {
       );
     }
 
-    // 2. Fetch all employees to aggregate assigned ID counts, active cards, and pre-load team members
-    const { data: employees, error: employeesError } = await supabase
-      .from("employees")
-      .select("id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, is_active, is_premium, subscription_started_at, subscription_expires_at, status, created_at")
-      .order("created_at", { ascending: true });
-
+    const { data: employees, error: employeesError } = employeesResult;
     if (employeesError) {
       console.warn("[Admin API] Warning fetching employees:", employeesError.message);
     }
@@ -68,10 +129,11 @@ export async function GET(request: Request) {
       }
     }
 
-    // 3. Fetch cards to know physical/digital cards issued and lost cards
-    const { data: cards } = await supabase
-      .from("cards")
-      .select("id, profile_id, is_active, is_lost");
+    // Cards: physical/digital cards issued and lost cards
+    const { data: cards, error: cardsError } = cardsResult;
+    if (cardsError) {
+      console.warn("[Admin API] Warning fetching cards:", cardsError.message);
+    }
 
     const cardMap = new Map<string, number>();
     let lostCardsCount = 0;
@@ -332,7 +394,7 @@ export async function GET(request: Request) {
         nextFollowupAt: p.next_followup_at || null,
         nextFollowupNote: p.next_followup_note || null,
         cardProcess,
-        employees: mappedEmployees,
+        ...(includeEmployees ? { employees: mappedEmployees } : {}),
       };
     });
 

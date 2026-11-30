@@ -697,7 +697,7 @@ export const DesignerDashboardView: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [compRes, fulRes] = await Promise.all([
-        fetchAdminCompanies(forceRefresh),
+        fetchAdminCompanies(forceRefresh, { includeEmployees: true }),
         fetch("/api/staff/fulfillment", { cache: "no-store" }).then((r) => r.json()),
       ]);
       setCompanies(compRes.companies || []);
