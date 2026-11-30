@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
-import { createAdminClient } from "@/supabase/admin";
+import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import {
   formatTierCouponCode,
   getCouponRewardAmount,
@@ -11,53 +9,21 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const cookieStore = cookies();
-    const supabaseUser = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabaseUser.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requirePartnerAuth(request);
+    if (!auth.authorized) {
+      return auth.response;
     }
 
-    const admin = createAdminClient();
-
-    // Verify partner / campaign manager access
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("id, is_partner, is_campaign_manager, role, slug, username")
-      .eq("id", user.id)
-      .single();
-
-    const isPartner = Boolean(
-      (profile as any)?.is_partner ||
-      profile?.is_campaign_manager ||
-      profile?.role === "partner" ||
-      profile?.role === "campaign_manager"
-    );
-
-    if (!profile || !isPartner) {
-      return NextResponse.json({ error: "Forbidden: Not an authorized Partner" }, { status: 403 });
-    }
+    const admin = auth.adminSupabase;
+    const profile = auth.profile;
+    const userId = auth.userId;
 
     const { data: coupons, error } = await admin
       .from("campaign_coupons")
       .select("*")
-      .eq("campaign_manager_id", user.id)
+      .eq("campaign_manager_id", userId)
       .order("discount_amount", { ascending: true });
 
     if (error) {
@@ -83,46 +49,13 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const cookieStore = cookies();
-    const supabaseUser = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabaseUser.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requirePartnerAuth(req);
+    if (!auth.authorized) {
+      return auth.response;
     }
 
-    const admin = createAdminClient();
-
-    // Verify partner / campaign manager access
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("id, is_partner, is_campaign_manager, role")
-      .eq("id", user.id)
-      .single();
-
-    const isPartner = Boolean(
-      (profile as any)?.is_partner ||
-      profile?.is_campaign_manager ||
-      profile?.role === "partner" ||
-      profile?.role === "campaign_manager"
-    );
-
-    if (!profile || !isPartner) {
-      return NextResponse.json({ error: "Forbidden: Not an authorized Partner" }, { status: 403 });
-    }
+    const admin = auth.adminSupabase;
+    const userId = auth.userId;
 
     const body = await req.json();
     const rawDiscount = Number(body.discountAmount ?? 500);
@@ -155,7 +88,7 @@ export async function POST(req: Request) {
       .eq("code", fullCode)
       .maybeSingle();
 
-    if (existing && existing.campaign_manager_id !== user.id) {
+    if (existing && existing.campaign_manager_id !== userId) {
       return NextResponse.json(
         { error: `The code "${fullCode}" is already taken. Please choose another prefix.` },
         { status: 400 }
@@ -167,7 +100,7 @@ export async function POST(req: Request) {
       .from("campaign_coupons")
       .upsert(
         {
-          campaign_manager_id: user.id,
+          campaign_manager_id: userId,
           code: fullCode,
           discount_amount: tier,
           reward_amount: rewardAmount,
@@ -186,7 +119,7 @@ export async function POST(req: Request) {
     const { data: allCoupons } = await admin
       .from("campaign_coupons")
       .select("*")
-      .eq("campaign_manager_id", user.id)
+      .eq("campaign_manager_id", userId)
       .order("discount_amount", { ascending: true });
 
     return NextResponse.json({

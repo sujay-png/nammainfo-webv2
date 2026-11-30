@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
-import { createAdminClient } from "@/supabase/admin";
+import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { z } from "zod";
 import { syncMilestoneChange } from "@/lib/fulfillment/service";
 import { canRoleToggleMilestone, type CardProcessStepKey } from "@/lib/fulfillment/state-machine";
@@ -29,55 +27,22 @@ export async function POST(
   { params }: { params: { id: string } }
 ) {
   try {
-    const cookieStore = cookies();
-    const supabaseUser = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabaseUser.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requirePartnerAuth(req, { allowAdmin: true });
+    if (!auth.authorized) {
+      return auth.response;
     }
 
-    const admin = createAdminClient();
+    const admin = auth.adminSupabase;
     const { id: targetUserId } = params;
-
-    // Check partner authorization
-    const { data: partnerProfile } = await admin
-      .from("profiles")
-      .select("id, owner_name, business_name, is_partner, is_campaign_manager, role, is_admin")
-      .eq("id", user.id)
-      .single();
-
-    const isAdmin = Boolean(partnerProfile?.is_admin || partnerProfile?.role === "admin");
-    const isPartner = Boolean(
-      (partnerProfile as any)?.is_partner ||
-      partnerProfile?.is_campaign_manager ||
-      partnerProfile?.role === "partner" ||
-      partnerProfile?.role === "campaign_manager"
-    );
-
-    if (!isAdmin && !isPartner) {
-      return NextResponse.json({ error: "Forbidden: Not an active Partner" }, { status: 403 });
-    }
+    const partnerProfile = auth.profile;
+    const isAdmin = auth.isAdmin;
 
     // Verify ownership of the referral unless admin
     if (!isAdmin) {
       const { data: refRecord } = await admin
         .from("referrals")
         .select("id")
-        .eq("campaign_manager_id", user.id)
+        .eq("campaign_manager_id", auth.userId)
         .eq("referred_user_id", targetUserId)
         .maybeSingle();
 
@@ -88,7 +53,7 @@ export async function POST(
           .eq("id", targetUserId)
           .maybeSingle();
 
-        if (targetProfileCheck?.referred_by !== user.id) {
+        if (targetProfileCheck?.referred_by !== auth.userId) {
           return NextResponse.json(
             { error: "Forbidden: You are not the referring partner for this customer" },
             { status: 403 }
@@ -122,7 +87,7 @@ export async function POST(
       profileId: targetUserId,
       stepKey: stepKey as CardProcessStepKey,
       completed,
-      actor: { id: user.id, role: actorRole, name: actorName },
+      actor: { id: auth.userId, role: actorRole, name: actorName },
       date,
     });
 

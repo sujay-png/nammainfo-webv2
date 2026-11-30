@@ -1,61 +1,25 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
-import { createAdminClient } from "@/supabase/admin";
+import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const cookieStore = cookies();
-    const supabaseUser = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabaseUser.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requirePartnerAuth(request);
+    if (!auth.authorized) {
+      return auth.response;
     }
 
-    const admin = createAdminClient();
-
-    // Verify partner / campaign manager
-    const { data: managerProfile } = await admin
-      .from("profiles")
-      .select(
-        "id, is_partner, is_campaign_manager, role, account_type, business_name, owner_name, email, phone, slug, username"
-      )
-      .eq("id", user.id)
-      .single();
-
-    const isPartner = Boolean(
-      (managerProfile as any)?.is_partner ||
-      managerProfile?.is_campaign_manager ||
-      managerProfile?.role === "partner" ||
-      managerProfile?.role === "campaign_manager"
-    );
-
-    if (!managerProfile || !isPartner) {
-      return NextResponse.json({ error: "Forbidden: Not an authorized Partner" }, { status: 403 });
-    }
+    const admin = auth.adminSupabase;
+    const managerProfile = auth.profile;
+    const userId = auth.userId;
 
     // 1. Fetch all referrals for this manager
     const { data: rawReferrals, error: refError } = await admin
       .from("referrals")
       .select("*")
-      .eq("campaign_manager_id", user.id)
+      .eq("campaign_manager_id", userId)
       .order("created_at", { ascending: false });
 
     if (refError) {
@@ -100,7 +64,7 @@ export async function GET() {
     const { data: withdrawals } = await admin
       .from("campaign_withdrawals")
       .select("amount, status")
-      .eq("campaign_manager_id", user.id);
+      .eq("campaign_manager_id", userId);
 
     let totalTransferred = 0;
     let pendingWithdrawalTotal = 0;
@@ -237,7 +201,7 @@ export async function GET() {
       const { data: ownCard } = await admin
         .from("cards")
         .select("public_slug")
-        .eq("profile_id", user.id)
+        .eq("profile_id", userId)
         .eq("is_active", true)
         .limit(1)
         .maybeSingle();
@@ -251,7 +215,7 @@ export async function GET() {
     const { data: empRow } = await admin
       .from("employees")
       .select("id, name, slug, owner_id, branch_id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .maybeSingle();
 
     if (empRow) {

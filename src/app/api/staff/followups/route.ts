@@ -1,56 +1,9 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
 import { z } from "zod";
-import { createAdminClient } from "@/supabase/admin";
+import { resolveSessionRole } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
 
 export const dynamic = "force-dynamic";
-
-async function resolveCrmActor() {
-  const cookieStore = cookies();
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        get(name: string) {
-          return cookieStore.get(name)?.value;
-        },
-      },
-    }
-  );
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  const admin = createAdminClient();
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("id, is_admin, role, is_partner, is_campaign_manager, owner_name, business_name")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (!profile) return null;
-  const isAdmin = Boolean(profile.is_admin || profile.role === "admin");
-  const isPartner = Boolean(
-    !isAdmin &&
-      (profile.is_partner ||
-        profile.is_campaign_manager ||
-        profile.role === "partner" ||
-        profile.role === "campaign_manager")
-  );
-
-  if (!isAdmin && !isPartner) return null;
-  return {
-    userId: user.id,
-    role: (isAdmin ? "admin" : "partner") as "admin" | "partner",
-    name: profile.owner_name || profile.business_name || (isAdmin ? "Admin" : "Partner"),
-    admin,
-  };
-}
 
 const createFollowupSchema = z.object({
   profileId: z.string().uuid(),
@@ -60,7 +13,7 @@ const createFollowupSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const ctx = await resolveCrmActor();
+  const ctx = await resolveSessionRole(request, ["admin", "partner"]);
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -115,7 +68,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const ctx = await resolveCrmActor();
+  const ctx = await resolveSessionRole(request, ["admin", "partner"]);
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -205,7 +158,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const ctx = await resolveCrmActor();
+  const ctx = await resolveSessionRole(request, ["admin", "partner"]);
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

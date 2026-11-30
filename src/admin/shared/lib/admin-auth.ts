@@ -15,36 +15,61 @@ export type StaffAuthCheck =
     }
   | { authorized: false; response: NextResponse };
 
+export type SessionRoleResult = {
+  userId: string;
+  role: "admin" | "designer" | "partner";
+  name: string;
+  admin: Awaited<ReturnType<typeof getAdminSupabase>>;
+};
+
+export type PartnerAuthCheck =
+  | {
+      authorized: true;
+      userId: string;
+      isAdmin: boolean;
+      isPartner: boolean;
+      profile: any;
+      adminSupabase: Awaited<ReturnType<typeof getAdminSupabase>>;
+    }
+  | { authorized: false; response: NextResponse };
+
+/**
+ * Verifies the caller's JWT locally using `getClaims()` (supporting Bearer header
+ * or session cookies) without making a network round trip to `/auth/v1/user`.
+ */
+export async function resolveAuthenticatedUserId(
+  sessionClient: Awaited<ReturnType<typeof createCookieServerClient>>,
+  request?: Request
+): Promise<string | null> {
+  const authHeader =
+    request?.headers?.get("authorization") || request?.headers?.get("Authorization");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    const token = authHeader.substring(7).trim();
+    if (token) {
+      const { data: tokenClaims, error: tokenError } = await sessionClient.auth.getClaims(token);
+      if (!tokenError && tokenClaims?.claims?.sub) {
+        return tokenClaims.claims.sub;
+      }
+    }
+  }
+
+  const { data: cookieClaims, error: cookieError } = await sessionClient.auth.getClaims();
+  if (!cookieError && cookieClaims?.claims?.sub) {
+    return cookieClaims.claims.sub;
+  }
+
+  return null;
+}
+
 /**
  * Server-side security guard for strictly Platform Administrator API routes.
- * 1. Checks if user is authenticated with a valid session.
- * 2. Checks if user has `is_admin === true` or `role === 'admin'` in public.profiles.
- * 3. Returns either 401/403 response or authorized client.
  */
 export async function requireAdminAuth(request?: Request): Promise<AdminAuthCheck> {
   try {
     const sessionClient = await createCookieServerClient();
-    let user = null;
+    const userId = await resolveAuthenticatedUserId(sessionClient, request);
 
-    // 1. Check Authorization Bearer token if provided
-    const authHeader = request?.headers?.get("authorization") || request?.headers?.get("Authorization");
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.substring(7).trim();
-      const { data: tokenData, error: tokenError } = await sessionClient.auth.getUser(token);
-      if (!tokenError && tokenData?.user) {
-        user = tokenData.user;
-      }
-    }
-
-    // 2. Fall back to cookie session
-    if (!user) {
-      const { data: cookieData, error: cookieError } = await sessionClient.auth.getUser();
-      if (!cookieError && cookieData?.user) {
-        user = cookieData.user;
-      }
-    }
-
-    if (!user) {
+    if (!userId) {
       return {
         authorized: false,
         response: NextResponse.json(
@@ -54,20 +79,22 @@ export async function requireAdminAuth(request?: Request): Promise<AdminAuthChec
       };
     }
 
-    // Verify admin flag or role in database
     let profile: any = null;
     const { data: profileWithRole, error: profileError } = await sessionClient
       .from("profiles")
       .select("is_admin, role")
-      .eq("id", user.id)
+      .eq("id", userId)
       .maybeSingle();
 
     if (profileError) {
-      console.warn("[requireAdminAuth] Role column check failed, falling back to is_admin:", profileError.message);
+      console.warn(
+        "[requireAdminAuth] Role column check failed, falling back to is_admin:",
+        profileError.message
+      );
       const { data: fallback } = await sessionClient
         .from("profiles")
         .select("is_admin")
-        .eq("id", user.id)
+        .eq("id", userId)
         .maybeSingle();
       profile = fallback;
     } else {
@@ -89,7 +116,7 @@ export async function requireAdminAuth(request?: Request): Promise<AdminAuthChec
     const adminSupabase = await getAdminSupabase();
     return {
       authorized: true,
-      userId: user.id,
+      userId,
       adminSupabase,
     };
   } catch (err: any) {
@@ -106,32 +133,13 @@ export async function requireAdminAuth(request?: Request): Promise<AdminAuthChec
 
 /**
  * Server-side security guard for Staff (Admin & Designer) API routes.
- * Allows read access for both Admins and Designers.
  */
 export async function requireStaffAuth(request?: Request): Promise<StaffAuthCheck> {
   try {
     const sessionClient = await createCookieServerClient();
-    let user = null;
+    const userId = await resolveAuthenticatedUserId(sessionClient, request);
 
-    // 1. Check Authorization Bearer token if provided
-    const authHeader = request?.headers?.get("authorization") || request?.headers?.get("Authorization");
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.substring(7).trim();
-      const { data: tokenData, error: tokenError } = await sessionClient.auth.getUser(token);
-      if (!tokenError && tokenData?.user) {
-        user = tokenData.user;
-      }
-    }
-
-    // 2. Fall back to cookie session
-    if (!user) {
-      const { data: cookieData, error: cookieError } = await sessionClient.auth.getUser();
-      if (!cookieError && cookieData?.user) {
-        user = cookieData.user;
-      }
-    }
-
-    if (!user) {
+    if (!userId) {
       return {
         authorized: false,
         response: NextResponse.json(
@@ -141,20 +149,22 @@ export async function requireStaffAuth(request?: Request): Promise<StaffAuthChec
       };
     }
 
-    // Verify staff role in database
     let profile: any = null;
     const { data: profileWithRole, error: profileError } = await sessionClient
       .from("profiles")
       .select("is_admin, role")
-      .eq("id", user.id)
+      .eq("id", userId)
       .maybeSingle();
 
     if (profileError) {
-      console.warn("[requireStaffAuth] Role column check failed, falling back to is_admin:", profileError.message);
+      console.warn(
+        "[requireStaffAuth] Role column check failed, falling back to is_admin:",
+        profileError.message
+      );
       const { data: fallback } = await sessionClient
         .from("profiles")
         .select("is_admin")
-        .eq("id", user.id)
+        .eq("id", userId)
         .maybeSingle();
       profile = fallback;
     } else {
@@ -177,7 +187,7 @@ export async function requireStaffAuth(request?: Request): Promise<StaffAuthChec
     const adminSupabase = await getAdminSupabase();
     return {
       authorized: true,
-      userId: user.id,
+      userId,
       role: !isAdmin && isDesigner ? "designer" : "admin",
       adminSupabase,
     };
@@ -187,6 +197,124 @@ export async function requireStaffAuth(request?: Request): Promise<StaffAuthChec
       authorized: false,
       response: NextResponse.json(
         { error: "Staff authorization verification failed." },
+        { status: 500 }
+      ),
+    };
+  }
+}
+
+/**
+ * Shared role resolver for Admin, Designer, and Partner API endpoints (`notifications`, `followups`).
+ */
+export async function resolveSessionRole(
+  request?: Request,
+  allowedRoles: Array<"admin" | "designer" | "partner"> = ["admin", "designer", "partner"]
+): Promise<SessionRoleResult | null> {
+  const sessionClient = await createCookieServerClient();
+  const userId = await resolveAuthenticatedUserId(sessionClient, request);
+  if (!userId) return null;
+
+  const admin = await getAdminSupabase();
+  const { data: profile } = await admin
+    .from("profiles")
+    .select("id, is_admin, role, is_partner, is_campaign_manager, owner_name, business_name")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (!profile) return null;
+  const isAdmin = Boolean(profile.is_admin || profile.role === "admin");
+  const isDesigner = !isAdmin && profile.role === "designer";
+  const isPartner = Boolean(
+    !isAdmin &&
+      !isDesigner &&
+      ((profile as any).is_partner ||
+        profile.is_campaign_manager ||
+        profile.role === "partner" ||
+        profile.role === "campaign_manager")
+  );
+
+  const resolvedRole: "admin" | "designer" | "partner" | null = isAdmin
+    ? "admin"
+    : isDesigner
+    ? "designer"
+    : isPartner
+    ? "partner"
+    : null;
+
+  if (!resolvedRole || !allowedRoles.includes(resolvedRole)) {
+    return null;
+  }
+
+  return {
+    userId,
+    role: resolvedRole,
+    name:
+      profile.owner_name ||
+      profile.business_name ||
+      (resolvedRole === "admin" ? "Admin" : resolvedRole === "designer" ? "Designer" : "Partner"),
+    admin,
+  };
+}
+
+/**
+ * Server-side security guard for `/api/campaign/*` and `/api/partner/*` endpoints.
+ */
+export async function requirePartnerAuth(
+  request?: Request,
+  options?: { allowAdmin?: boolean }
+): Promise<PartnerAuthCheck> {
+  try {
+    const sessionClient = await createCookieServerClient();
+    const userId = await resolveAuthenticatedUserId(sessionClient, request);
+
+    if (!userId) {
+      return {
+        authorized: false,
+        response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+      };
+    }
+
+    const adminSupabase = await getAdminSupabase();
+    const { data: profile } = await adminSupabase
+      .from("profiles")
+      .select(
+        "id, is_partner, is_campaign_manager, role, is_admin, account_type, business_name, owner_name, email, phone, slug, username"
+      )
+      .eq("id", userId)
+      .maybeSingle();
+
+    const isAdmin = Boolean(profile?.is_admin || profile?.role === "admin");
+    const isPartner = Boolean(
+      (profile as any)?.is_partner ||
+        profile?.is_campaign_manager ||
+        profile?.role === "partner" ||
+        profile?.role === "campaign_manager"
+    );
+
+    if (!profile || (!isPartner && !(options?.allowAdmin && isAdmin))) {
+      return {
+        authorized: false,
+        response: NextResponse.json(
+          { error: "Forbidden: Not an authorized Partner" },
+          { status: 403 }
+        ),
+      };
+    }
+
+    return {
+      authorized: true,
+      userId,
+      isAdmin,
+      isPartner,
+      profile,
+      adminSupabase,
+    };
+  } catch (err: any) {
+    console.error("[requirePartnerAuth] Exception:", err);
+    return {
+      authorized: false,
+      response: NextResponse.json(
+        { error: err?.message || "Authorization verification failed" },
         { status: 500 }
       ),
     };
