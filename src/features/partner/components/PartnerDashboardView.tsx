@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/supabase/client";
@@ -36,6 +36,10 @@ import {
   Maximize2,
   ArrowLeft,
   Lock,
+  ArrowUpRight,
+  Link2,
+  XCircle,
+  X,
 } from "lucide-react";
 import { Modal } from "@/admin/shared/ui/Modal";
 import { Badge } from "@/admin/shared/ui/Badge";
@@ -136,6 +140,35 @@ const LIFECYCLE_MILESTONES = [
   { key: "pro_active", title: "Pro active", description: "Customer active on paid Pro subscription", partnerEditable: false },
 ];
 
+function getInitials(name: string): string {
+  const parts = (name || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return ((parts[0][0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : parts[0][1] || "")).toUpperCase();
+}
+
+function getMilestoneProgress(cardProcess: ReferralUser["cardProcess"] | undefined) {
+  const done = LIFECYCLE_MILESTONES.filter((m) => cardProcess?.[m.key]?.completed).length;
+  return { done, total: LIFECYCLE_MILESTONES.length, pct: Math.round((done / LIFECYCLE_MILESTONES.length) * 100) };
+}
+
+function formatShortDate(value: string | null | undefined): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
+/** Decorative fluid shapes for `.fluid-card` containers (see globals.css). */
+function FluidBlobs() {
+  return (
+    <div className="fluid-blobs" aria-hidden>
+      <span className="fluid-blob" />
+      <span className="fluid-blob" />
+      <span className="fluid-blob" />
+    </div>
+  );
+}
+
 export function PartnerDashboardView() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"referrals" | "coupon" | "withdrawals">("referrals");
@@ -176,6 +209,7 @@ export function PartnerDashboardView() {
 
   // Filters & sorting
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [statusFilter, setStatusFilter] = useState<"all" | "trial" | "pro" | "free" | "expired">("all");
   const [sortBy, setSortBy] = useState<"recently_added" | "a_z" | "z_a" | "expiring_soon">("recently_added");
 
@@ -238,6 +272,23 @@ export function PartnerDashboardView() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showNotifications]);
 
+  // Mobile account menu
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [showCommissionInfo, setShowCommissionInfo] = useState(false);
+  const [editingTier, setEditingTier] = useState<CouponDiscountTier | null>(null);
+
+  useEffect(() => {
+    if (!showAccountMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setShowAccountMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showAccountMenu]);
+
   const handleTabChange = (tab: "referrals" | "coupon" | "withdrawals") => {
     setActiveTab(tab);
     if (mainScrollRef.current) {
@@ -251,14 +302,15 @@ export function PartnerDashboardView() {
     router.push("/partner/login");
   };
 
-  // Fetch referrals, KPIs & active coupon
+  // Fetch referrals, KPIs, active coupons & withdrawals in parallel
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [refRes, couponRes] = await Promise.all([
+      const [refRes, couponRes, withdrawRes] = await Promise.all([
         fetch("/api/campaign/referrals"),
         fetch("/api/campaign/coupon"),
+        fetch("/api/campaign/withdrawals"),
       ]);
 
       if (refRes.status === 401 || refRes.status === 403) {
@@ -266,12 +318,18 @@ export function PartnerDashboardView() {
         return;
       }
 
-      const refData = await refRes.json();
-      const couponData = await couponRes.json();
+      const [refData, couponData, withdrawData] = await Promise.all([
+        refRes.json(),
+        couponRes.json(),
+        withdrawRes.json().catch(() => ({})),
+      ]);
 
       if (refData.error) throw new Error(refData.error);
 
       setReferrals(refData.referrals || []);
+      if (withdrawData?.withdrawals) {
+        setWithdrawals(withdrawData.withdrawals);
+      }
       setKpis(refData.kpis || {
         totalUsers: 0,
         upcomingRenewalsCount: 0,
@@ -322,7 +380,6 @@ export function PartnerDashboardView() {
 
   useEffect(() => {
     loadData();
-    loadWithdrawals();
   }, []);
 
   // Dynamic Notifications: Signups, 30/60/90-Day Follow-ups, Expirations & Payouts
@@ -478,8 +535,8 @@ export function PartnerDashboardView() {
         if (statusFilter === "free" && r.userPlan !== "free") return false;
         if (statusFilter === "expired" && r.userPlan !== "expired") return false;
 
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
+        if (deferredSearchQuery.trim()) {
+          const q = deferredSearchQuery.toLowerCase();
           const matchName =
             (r.businessName || "").toLowerCase().includes(q) ||
             (r.ownerName || "").toLowerCase().includes(q);
@@ -506,10 +563,10 @@ export function PartnerDashboardView() {
         }
         return 0;
       });
-  }, [referrals, statusFilter, searchQuery, sortBy]);
+  }, [referrals, statusFilter, deferredSearchQuery, sortBy]);
 
   // Generate / Update Coupon Code for a specific tier (200 | 300 | 500)
-  const handleSaveCoupon = async (tier: CouponDiscountTier, e: React.FormEvent) => {
+  const handleSaveCoupon = async (tier: CouponDiscountTier, e: React.FormEvent): Promise<boolean> => {
     e.preventDefault();
     setTierMessages((prev) => ({ ...prev, [tier]: undefined }));
     const cleanPrefix = (tierPrefixes[tier] || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -521,7 +578,7 @@ export function PartnerDashboardView() {
         ...prev,
         [tier]: { text: "Enter at least 2 alphanumeric characters before the discount code.", isError: true },
       }));
-      return;
+      return false;
     }
 
     setSavingTier(tier);
@@ -550,11 +607,13 @@ export function PartnerDashboardView() {
           isError: false,
         },
       }));
+      return true;
     } catch (err: any) {
       setTierMessages((prev) => ({
         ...prev,
         [tier]: { text: err.message || "Failed to update code", isError: true },
       }));
+      return false;
     } finally {
       setSavingTier(null);
     }
@@ -672,6 +731,36 @@ export function PartnerDashboardView() {
     typeof window !== "undefined" &&
     (window.location.hostname.startsWith("partner.") ||
       window.location.hostname.startsWith("campaign."));
+
+  const partnerDisplayName: string =
+    partnerProfile?.name ||
+    partnerProfile?.businessName ||
+    partnerProfile?.business_name ||
+    partnerProfile?.owner_name ||
+    "Partner Account";
+  const partnerFirstName = partnerProfile ? partnerDisplayName.split(" ")[0] : "Partner";
+  const partnerInitials = getInitials(partnerDisplayName);
+  const activeCouponCount = Object.values(couponsByTier).filter(Boolean).length;
+  const proCount = referrals.filter((r) => r.userPlan === "pro").length;
+  const planCounts = {
+    all: referrals.length,
+    trial: referrals.filter((r) => r.userPlan === "trial").length,
+    pro: proCount,
+    free: referrals.filter((r) => r.userPlan === "free").length,
+    expired: referrals.filter((r) => r.userPlan === "expired").length,
+  };
+
+  // Payout history grouped by month for the mobile list
+  const withdrawalsByMonth = useMemo(() => {
+    const groups: Array<{ label: string; items: WithdrawalItem[] }> = [];
+    for (const w of withdrawals) {
+      const label = new Date(w.created_at).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) last.items.push(w);
+      else groups.push({ label, items: [w] });
+    }
+    return groups;
+  }, [withdrawals]);
 
   return (
     <div className="flex h-dvh md:h-screen w-full overflow-hidden bg-[var(--background)] text-[var(--foreground)] select-none">
@@ -795,50 +884,33 @@ export function PartnerDashboardView() {
       {/* ========================================================================= */}
       <div ref={mainScrollRef} className="flex flex-1 flex-col h-dvh md:h-screen overflow-y-auto min-w-0">
         {/* Top Header Bar (Desktop & Mobile responsive matching main app UI) */}
-        <header className="sticky top-0 z-20 flex flex-col md:flex-row md:items-center md:justify-between border-b border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-md px-4 py-3 md:px-6 md:py-4 gap-3 shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 md:hidden mb-0.5">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
-                  Namma Info · Partner
-                </span>
-              </div>
-              <h2 className="font-headline text-base md:text-lg font-bold text-[var(--foreground)] truncate">
+        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-transparent md:border-[var(--border)] bg-[var(--background)]/90 md:bg-[var(--card)]/95 backdrop-blur-md px-4 pt-4 pb-3 md:px-6 md:py-4 gap-3 shrink-0">
+          <div className="min-w-0">
+            <span className="md:hidden block font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted-foreground)]">
+              {activeTab === "referrals" && "Namma Info · Partner"}
+              {activeTab === "coupon" && `${activeCouponCount} of 3 coupons active`}
+              {activeTab === "withdrawals" && "Earnings"}
+            </span>
+            <h2 className="font-headline text-[22px] leading-tight md:text-lg font-bold tracking-tight text-[var(--foreground)] truncate">
+              <span className="md:hidden">
+                {activeTab === "referrals" && `Hi, ${partnerFirstName}`}
+                {activeTab === "coupon" && "Code & Link"}
+                {activeTab === "withdrawals" && "Payouts"}
+              </span>
+              <span className="hidden md:inline">
                 {activeTab === "referrals" && "Referral Customers"}
                 {activeTab === "coupon" && "Partner Code & Link"}
                 {activeTab === "withdrawals" && "Earnings & Payouts"}
-              </h2>
-              <p className="text-[11px] md:text-xs text-[var(--muted-foreground)] truncate">
-                Partner: <span className="font-medium text-[var(--foreground)]">{partnerProfile?.name || partnerProfile?.businessName || partnerProfile?.business_name || partnerProfile?.owner_name || "Partner Account"}</span>
-              </p>
-            </div>
-
-            {/* Mobile quick Back / Logout controls */}
-            <div className="flex md:hidden items-center gap-1.5 shrink-0">
-              {!isPartnerSubdomain && (
-                <Link
-                  href="/dashboard/settings"
-                  className="inline-flex h-8 items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-2.5 text-[11px] font-medium text-[var(--foreground)]"
-                >
-                  <ArrowLeft size={13} />
-                  <span>App</span>
-                </Link>
-              )}
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="flex h-8 w-8 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-red-500 cursor-pointer"
-                title="Log Out"
-                aria-label="Log Out"
-              >
-                <LogOut size={14} />
-              </button>
-            </div>
+              </span>
+            </h2>
+            <p className="hidden md:block text-xs text-[var(--muted-foreground)] truncate">
+              Partner: <span className="font-medium text-[var(--foreground)]">{partnerDisplayName}</span>
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
-            {/* Top Right Wallet Chip with Withdraw Button */}
-            <div className="flex flex-1 sm:flex-initial items-center justify-between sm:justify-start gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-2.5 md:px-3 py-1.5 shadow-xs">
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            {/* Top Right Wallet Chip with Withdraw Button (desktop; mobile uses the hero card) */}
+            <div className="hidden md:flex items-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 shadow-xs">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Banknote size={15} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <div className="flex items-center gap-1 font-mono text-xs">
@@ -865,13 +937,13 @@ export function PartnerDashboardView() {
               <button
                 type="button"
                 onClick={() => setShowNotifications(!showNotifications)}
-                className="relative flex h-8 w-8 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors cursor-pointer"
+                className="relative flex h-9 w-9 md:h-8 md:w-8 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--card)] md:bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors cursor-pointer"
                 title="Notifications & Alerts"
                 aria-label="Notifications"
               >
                 <Bell size={15} />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold text-white shadow-xs">
+                  <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] border-2 border-[var(--background)] bg-[var(--foreground)] px-1 font-mono text-[9px] font-bold text-[var(--background)]">
                     {unreadCount > 9 ? "9+" : unreadCount}
                   </span>
                 )}
@@ -1012,23 +1084,79 @@ export function PartnerDashboardView() {
             </div>
 
             {/* Admin Theme Toggle (Exact same position as Admin Console, fully functional with useTheme hook) */}
-            <AdminThemeToggle />
+            <div className="hidden md:block">
+              <AdminThemeToggle />
+            </div>
 
             {/* Refresh Button */}
             <button
               onClick={loadData}
               disabled={loading}
-              className="flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors disabled:opacity-50 cursor-pointer"
+              className="hidden md:flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors disabled:opacity-50 cursor-pointer"
               title="Refresh partner data"
             >
               <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
               <span>Refresh</span>
             </button>
+
+            {/* Mobile account menu (theme, refresh, back to app, log out) */}
+            <div className="relative md:hidden" ref={accountMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((v) => !v)}
+                className="flex h-9 w-9 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--accent)] font-headline text-[13px] font-bold text-[var(--foreground)] cursor-pointer"
+                aria-label="Account menu"
+                aria-expanded={showAccountMenu}
+              >
+                {partnerInitials}
+              </button>
+              {showAccountMenu && (
+                <div className="absolute right-0 mt-2 w-56 rounded-[5px] border border-[var(--border)] bg-[var(--card)] shadow-2xl z-50 overflow-hidden divide-y divide-[var(--border)]">
+                  <div className="px-3 py-2.5">
+                    <p className="text-xs font-semibold text-[var(--foreground)] truncate">{partnerDisplayName}</p>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">Partner account</p>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-xs font-medium text-[var(--foreground)]">Appearance</span>
+                    <AdminThemeToggle />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAccountMenu(false);
+                      loadData();
+                      loadWithdrawals();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--accent)] cursor-pointer"
+                  >
+                    <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+                    <span>Refresh data</span>
+                  </button>
+                  {!isPartnerSubdomain && (
+                    <Link
+                      href="/dashboard/settings"
+                      className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
+                    >
+                      <ArrowLeft size={14} />
+                      <span>Back to App</span>
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-[var(--muted-foreground)] hover:text-red-600 dark:hover:text-red-400 hover:bg-[var(--accent)] cursor-pointer"
+                  >
+                    <LogOut size={14} />
+                    <span>Log Out</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         {/* Content Body */}
-        <main className="p-4 md:p-6 pb-24 md:pb-8 space-y-5 md:space-y-6 flex-1">
+        <main className="px-4 pt-1 pb-28 md:p-6 md:pb-8 space-y-5 md:space-y-6 flex-1">
           {error && (
             <div className="flex items-start gap-2.5 rounded-[5px] border border-rose-500/20 bg-rose-500/10 p-4 text-xs text-rose-500">
               <AlertCircle size={16} className="shrink-0 mt-0.5" />
@@ -1040,9 +1168,113 @@ export function PartnerDashboardView() {
           {/* TAB 1: REFERRALS & CUSTOMERS                                              */}
           {/* ========================================================================= */}
           {activeTab === "referrals" && (
-            <div className="space-y-6">
+            <div className="space-y-3 md:space-y-6">
+              {/* Mobile: fluid wallet hero */}
+              <div className="md:hidden fluid-card fluid-hero rounded-[5px] bg-[var(--foreground)] text-[var(--background)] px-[18px] pt-[18px]">
+                <FluidBlobs />
+                <span className="block font-mono text-[10px] font-semibold uppercase tracking-[0.08em] opacity-60">
+                  Withdrawable balance
+                </span>
+                <div className="mt-1.5 font-headline text-[38px] font-bold leading-[1.1] tracking-[-0.03em]">
+                  ₹{kpis.withdrawableBalance.toLocaleString("en-IN")}
+                </div>
+                <p className="mt-1 text-xs opacity-65">
+                  {kpis.pendingWithdrawalTotal > 0 && `₹${kpis.pendingWithdrawalTotal.toLocaleString("en-IN")} in review · `}
+                  ₹{kpis.revenueThroughReferrals.toLocaleString("en-IN")} earned all-time
+                </p>
+                <div className="mt-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={kpis.withdrawableBalance <= 0}
+                    onClick={() => setShowWithdrawModal(true)}
+                    className="inline-flex h-[34px] items-center gap-1.5 rounded-[5px] bg-[var(--background)] px-3.5 text-[12.5px] font-semibold text-[var(--foreground)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <ArrowUpRight size={15} />
+                    <span>Withdraw</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange("withdrawals")}
+                    className="inline-flex h-[34px] items-center rounded-[5px] border border-[color-mix(in_srgb,var(--background)_25%,transparent)] px-3 text-[12.5px] font-medium cursor-pointer"
+                  >
+                    History
+                  </button>
+                </div>
+                <svg className="-mx-[18px] mt-2.5 block h-16 w-[calc(100%+36px)]" viewBox="0 0 390 64" preserveAspectRatio="none" aria-hidden>
+                  <defs>
+                    <linearGradient id="partner-wave-fill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" stopColor="currentColor" stopOpacity=".22" />
+                      <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M0 50 C 40 46, 60 38, 95 40 S 150 52, 190 36 S 250 14, 290 22 S 350 10, 390 4 L390 64 L0 64Z" fill="url(#partner-wave-fill)" />
+                  <path d="M0 50 C 40 46, 60 38, 95 40 S 150 52, 190 36 S 250 14, 290 22 S 350 10, 390 4" fill="none" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.6" />
+                </svg>
+              </div>
+
+              {/* Mobile: consolidated KPI card */}
+              <div className="md:hidden rounded-[5px] border border-[var(--border)] bg-[var(--card)]">
+                <div className="grid grid-cols-3 divide-x divide-[var(--border)]">
+                  {[
+                    { k: "Referred", v: String(kpis.totalUsers) },
+                    { k: "Pro users", v: String(proCount) },
+                    { k: "Potential", v: `₹${kpis.amountPending.toLocaleString("en-IN")}` },
+                  ].map((item) => (
+                    <div key={item.k} className="px-3.5 py-3 min-w-0">
+                      <span className="block font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[var(--muted-foreground)]">
+                        {item.k}
+                      </span>
+                      <span className="mt-1 block truncate font-headline text-[19px] font-bold tracking-tight text-[var(--foreground)]">
+                        {item.v}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2.5 border-t border-[var(--border)] px-3.5 py-2.5 text-xs">
+                  <Calendar size={15} className="shrink-0 text-[var(--muted-foreground)]" />
+                  <span className="flex-1 min-w-0 truncate text-[var(--muted-foreground)]">
+                    {kpis.nextUpcomingRenewal ? (
+                      <>
+                        Next renewal{" "}
+                        <b className="font-semibold text-[var(--foreground)]">{kpis.nextUpcomingRenewal.businessName}</b>
+                        {" · "}
+                        {kpis.nextUpcomingRenewal.daysRemaining}d
+                      </>
+                    ) : (
+                      "No renewals coming up"
+                    )}
+                  </span>
+                  {kpis.upcomingRenewalsCount > 0 && (
+                    <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                      +₹{(kpis.upcomingRenewalsCount * 500).toLocaleString("en-IN")}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Mobile: one-line commission info (expands) */}
+              <button
+                type="button"
+                onClick={() => setShowCommissionInfo((v) => !v)}
+                className="md:hidden w-full rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-left text-xs text-[var(--muted-foreground)] cursor-pointer"
+                aria-expanded={showCommissionInfo}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Info size={15} className="shrink-0 text-[var(--foreground)]" />
+                  <span className="flex-1">
+                    <b className="font-semibold text-[var(--foreground)]">Earn up to ₹1,000</b> per Pro upgrade · ₹500 per renewal
+                  </span>
+                  <ChevronDown size={15} className={`shrink-0 transition-transform ${showCommissionInfo ? "rotate-180" : ""}`} />
+                </span>
+                {showCommissionInfo && (
+                  <span className="mt-2 block border-t border-[var(--border)] pt-2 leading-relaxed">
+                    With your coupon, the customer's discount and your reward always add up to ₹1,000. If they upgrade through your profile link without a coupon, you earn the full ₹1,000. Each annual renewal earns you ₹500.
+                  </span>
+                )}
+              </button>
+
               {/* KPIs Grid */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="hidden md:grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs flex flex-col justify-between min-h-[105px]">
                   <div>
                     <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
@@ -1120,15 +1352,63 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Commission Rule Alert Banner */}
-              <div className="flex items-center gap-3 rounded-[5px] border border-[var(--border)] bg-[var(--accent)]/50 p-3 text-xs text-[var(--muted-foreground)]">
+              <div className="hidden md:flex items-center gap-3 rounded-[5px] border border-[var(--border)] bg-[var(--accent)]/50 p-3 text-xs text-[var(--muted-foreground)]">
                 <Info size={15} className="text-[var(--foreground)] shrink-0" />
                 <div className="leading-relaxed">
                   <strong className="text-[var(--foreground)]">Partner Commission Split:</strong> When your referral upgrades to Pro using your coupon code, they get ₹500 off and you earn ₹500. If they upgrade directly through your profile link without a coupon, you earn the full <span className="font-semibold text-[var(--foreground)]">₹1,000</span>! Annual renewals reward you <span className="font-semibold text-[var(--foreground)]">₹500</span> per customer.
                 </div>
               </div>
 
+              {/* Mobile: customers header, search & filter chips */}
+              <div className="md:hidden pt-3">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <h3 className="font-headline text-[15px] font-bold text-[var(--foreground)]">Customers</h3>
+                  <div className="relative flex items-center text-xs font-medium text-[var(--muted-foreground)]">
+                    <select
+                      value={sortBy}
+                      onChange={(e: any) => setSortBy(e.target.value)}
+                      className="appearance-none bg-transparent pr-4 text-right outline-none cursor-pointer"
+                      aria-label="Sort customers"
+                    >
+                      <option value="recently_added">Sort: Recent</option>
+                      <option value="a_z">Sort: A–Z</option>
+                      <option value="z_a">Sort: Z–A</option>
+                      <option value="expiring_soon">Sort: Expiring</option>
+                    </select>
+                    <ChevronDown size={12} className="pointer-events-none absolute right-0" />
+                  </div>
+                </div>
+                <div className="flex h-10 items-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-3 text-[var(--muted-foreground)]">
+                  <Search size={15} className="shrink-0" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search company, owner, phone"
+                    className="w-full bg-transparent text-[13px] text-[var(--foreground)] outline-none placeholder-[var(--muted-foreground)]"
+                  />
+                </div>
+                <div className="-mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {(["all", "trial", "pro", "free", "expired"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setStatusFilter(tab)}
+                      className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[5px] border px-3 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                        statusFilter === tab
+                          ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                          : "border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]"
+                      }`}
+                    >
+                      {tab === "all" ? "All" : tab === "trial" ? "Free trial" : tab === "pro" ? "Pro" : tab === "free" ? "Free" : "Expired"}
+                      <span className="font-mono text-[10px] opacity-70">{planCounts[tab]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Filter Tabs & Search Bar */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+              <div className="hidden md:flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(["all", "trial", "pro", "free", "expired"] as const).map((tab) => (
                     <button
@@ -1171,54 +1451,66 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Referrals Mobile Card List (< md) */}
-              <div className="md:hidden space-y-2.5">
+              <div className="md:hidden overflow-hidden rounded-[5px] border border-[var(--border)] bg-[var(--card)] divide-y divide-[var(--border)]">
                 {filteredReferrals.length === 0 ? (
-                  <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-6 text-center text-xs text-[var(--muted-foreground)]">
+                  <div className="p-6 text-center text-xs text-[var(--muted-foreground)]">
                     No referrals found matching the selected filter.
                   </div>
                 ) : (
                   filteredReferrals.map((r) => {
                     const isConverted = r.referralStatus === "converted" || r.referralStatus === "claimed";
+                    const progress = getMilestoneProgress(r.cardProcess);
                     return (
-                      <div
+                      <button
                         key={`mobile-${r.id}`}
-                        className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-2.5"
+                        type="button"
+                        onClick={() => {
+                          setSelectedUser(r);
+                          setDetailTab("status");
+                        }}
+                        className="flex w-full items-center gap-3 px-3.5 py-3 text-left active:bg-[var(--accent)] cursor-pointer"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[var(--foreground)] truncate">
-                              {r.businessName}
-                            </p>
-                            <p className="text-xs text-[var(--muted-foreground)] truncate">
-                              {r.ownerName} {r.phone ? `• ${r.phone}` : ""}
-                            </p>
-                          </div>
-                          <span className="shrink-0 rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--foreground)]">
-                            {r.userPlan === "trial" ? "Free Trial" : r.userPlan.toUpperCase()}
+                        <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[5px] bg-[var(--accent)] font-headline text-[13px] font-bold text-[var(--foreground)]">
+                          {getInitials(r.businessName || r.ownerName)}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-semibold text-[var(--foreground)]">
+                            {r.businessName || r.ownerName}
                           </span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 text-[11px] border-t border-[var(--border)] pt-2">
-                          <span className="font-mono text-[var(--muted-foreground)]">
-                            {r.couponCode ? `Code: ${r.couponCode}` : "Card Link"}
+                          <span className="mt-px block truncate text-[11.5px] text-[var(--muted-foreground)]">
+                            {r.ownerName}
+                            {r.phone ? ` · ${r.phone}` : ""}
                           </span>
-                          <span className="font-mono font-semibold text-[var(--foreground)]">
-                            {isConverted ? `Claimed: ₹${r.amountConverted}` : `Pending: ₹${r.amountPending}`}
+                          <span className="mt-1.5 flex items-center gap-2">
+                            <span className="h-1 flex-1 overflow-hidden rounded-[2px] bg-[var(--accent)]">
+                              <span className="block h-full rounded-[2px] bg-[var(--foreground)]" style={{ width: `${progress.pct}%` }} />
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                              {progress.done}/{progress.total}
+                            </span>
                           </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedUser(r);
-                            setDetailTab("status");
-                          }}
-                          className="flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--accent)] cursor-pointer"
-                        >
-                          <span>Status &amp; Details</span>
-                          <ChevronRight size={13} />
-                        </button>
-                      </div>
+                        </span>
+                        <span className="flex shrink-0 flex-col items-end gap-1.5">
+                          <span
+                            className={`inline-flex h-5 items-center rounded-[4px] border px-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
+                              r.userPlan === "pro"
+                                ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                                : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]"
+                            }`}
+                          >
+                            {r.userPlan === "trial" ? "Trial" : r.userPlan}
+                          </span>
+                          {isConverted ? (
+                            <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              +₹{r.amountConverted.toLocaleString("en-IN")}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-xs text-[var(--muted-foreground)]">
+                              {r.amountPending > 0 ? `₹${r.amountPending.toLocaleString("en-IN")}` : "—"}
+                            </span>
+                          )}
+                        </span>
+                      </button>
                     );
                   })
                 )}
@@ -1353,7 +1645,185 @@ export function PartnerDashboardView() {
           {/* TAB 2: COUPON GENERATOR                                                   */}
           {/* ========================================================================= */}
           {activeTab === "coupon" && (
-            <div className="max-w-3xl space-y-6">
+            <div>
+            {/* Mobile: Code & Link */}
+            <div className="md:hidden space-y-2.5">
+              <div className="fluid-card fluid-soft rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4">
+                <FluidBlobs />
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted-foreground)]">
+                    Your profile link
+                  </span>
+                  <span className="inline-flex h-5 items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 font-mono text-[9.5px] font-semibold uppercase text-[var(--muted-foreground)]">
+                    <Lock size={10} />
+                    Locked
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
+                  Direct sign-ups through this link earn you the{" "}
+                  <b className="font-semibold text-[var(--foreground)]">full ₹1,000</b>.
+                </p>
+                <div className="mt-3 flex h-[42px] items-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] pl-3 pr-1.5">
+                  <Link2 size={15} className="shrink-0 text-[var(--muted-foreground)]" />
+                  <span className="flex-1 truncate font-mono text-[12.5px] font-medium text-[var(--foreground)]">
+                    {publicReferralLink.replace(/^https?:\/\//, "")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(publicReferralLink);
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 2000);
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-semibold text-[var(--foreground)] cursor-pointer"
+                  >
+                    {copiedLink ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedLink ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(`Create your own Namma Info digital card here: ${publicReferralLink}`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-[5px] bg-[var(--foreground)] text-[13px] font-semibold text-[var(--background)]"
+                >
+                  <Share2 size={14} />
+                  <span>Share on WhatsApp</span>
+                </a>
+              </div>
+
+              <div className="flex items-baseline justify-between pt-3 pb-0.5">
+                <h3 className="font-headline text-[15px] font-bold text-[var(--foreground)]">Discount coupons</h3>
+                <span className="text-xs font-medium text-[var(--muted-foreground)]">Total split = ₹1,000</span>
+              </div>
+
+              {COUPON_DISCOUNT_TIERS.map((tier) => {
+                const activeCode = couponsByTier[tier];
+                const prefixVal = tierPrefixes[tier] || "";
+                const rewardAmt = getCouponRewardAmount(tier);
+                const isSaving = savingTier === tier;
+                const msg = tierMessages[tier];
+                const showForm = !activeCode || editingTier === tier;
+                return (
+                  <div key={`m-tier-${tier}`} className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5">
+                    <div className="flex items-start justify-between">
+                      <div className="font-headline text-2xl font-bold leading-none tracking-[-0.03em] text-[var(--foreground)]">
+                        ₹{tier}
+                        <small className="ml-1 text-xs font-semibold tracking-normal text-[var(--muted-foreground)]">off</small>
+                      </div>
+                      <div className="text-right text-[11px] text-[var(--muted-foreground)]">
+                        You earn
+                        <b className="mt-0.5 block font-mono text-sm font-semibold text-[var(--foreground)]">₹{rewardAmt}</b>
+                      </div>
+                    </div>
+                    <div className="mt-3 mb-1.5 flex h-1.5 gap-0.5 overflow-hidden rounded-[3px]">
+                      <span className="bg-[color-mix(in_srgb,var(--foreground)_22%,var(--background))]" style={{ flex: tier }} />
+                      <span className="bg-[var(--foreground)]" style={{ flex: rewardAmt }} />
+                    </div>
+                    <div className="flex justify-between font-mono text-[9.5px] uppercase tracking-[0.05em] text-[var(--muted-foreground)]">
+                      <span>Customer ₹{tier}</span>
+                      <span>You ₹{rewardAmt}</span>
+                    </div>
+
+                    {activeCode && !showForm && (
+                      <div className="mt-3 flex items-center gap-1.5 rounded-[5px] border border-dashed border-[var(--border)] bg-[var(--background)] py-1.5 pl-3 pr-1.5">
+                        <span className="flex-1 truncate font-mono text-[15px] font-bold tracking-[0.12em] text-[var(--foreground)]">
+                          {activeCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(activeCode);
+                            setCopiedTier(tier);
+                            setTimeout(() => setCopiedTier((cur) => (cur === tier ? null : cur)), 2000);
+                          }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-semibold text-[var(--foreground)] cursor-pointer"
+                        >
+                          {copiedTier === tier ? <Check size={13} /> : <Copy size={13} />}
+                          <span>{copiedTier === tier ? "Copied" : "Copy"}</span>
+                        </button>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(`Use my code ${activeCode} to get ₹${tier} off Namma Info Pro: ${publicReferralLink}`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]"
+                          aria-label={`Share ${activeCode}`}
+                        >
+                          <Share2 size={13} />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTier(tier)}
+                          className="inline-flex h-8 items-center rounded-[5px] px-2 text-xs font-medium text-[var(--muted-foreground)] cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+
+                    {showForm && (
+                      <form
+                        onSubmit={async (e) => {
+                          const ok = await handleSaveCoupon(tier, e);
+                          if (ok) setEditingTier((cur) => (cur === tier ? null : cur));
+                        }}
+                      >
+                        <div className="mt-3 flex h-10 items-center overflow-hidden rounded-[5px] border border-[var(--border)] bg-[var(--background)] focus-within:border-[var(--foreground)]">
+                          <input
+                            type="text"
+                            required
+                            maxLength={12}
+                            value={prefixVal}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+                              setTierPrefixes((prev) => ({ ...prev, [tier]: cleaned }));
+                            }}
+                            placeholder="PREFIX"
+                            aria-label={`Prefix for ₹${tier} off coupon`}
+                            className="h-full min-w-0 flex-1 bg-transparent px-3 font-mono text-sm font-semibold uppercase tracking-[0.1em] text-[var(--foreground)] placeholder-[var(--muted-foreground)] outline-none"
+                          />
+                          <span className="flex h-full items-center border-l border-[var(--border)] bg-[var(--accent)] px-3 font-mono text-sm font-bold text-[var(--muted-foreground)] select-none">
+                            {tier}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex gap-2">
+                          {activeCode && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingTier(null)}
+                              className="h-10 rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-4 text-[13px] font-semibold text-[var(--foreground)] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={isSaving || !prefixVal.trim()}
+                            className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[5px] bg-[var(--foreground)] text-[13px] font-semibold text-[var(--background)] disabled:opacity-40 cursor-pointer"
+                          >
+                            {isSaving && <Loader2 size={13} className="animate-spin" />}
+                            <span>{activeCode ? "Update coupon" : "Create coupon"}</span>
+                            {!isSaving && <ArrowRight size={14} />}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {msg && (
+                      <p
+                        className={`mt-2 text-xs font-medium ${
+                          msg.isError ? "text-rose-600 dark:text-rose-400" : "text-[var(--muted-foreground)]"
+                        }`}
+                      >
+                        {msg.text}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block max-w-3xl space-y-6">
               {/* 3-Tier Generator Card */}
               <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 md:p-6 shadow-xs space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 border-b border-[var(--border)] pb-4">
@@ -1514,6 +1984,7 @@ export function PartnerDashboardView() {
                 </div>
               </div>
             </div>
+            </div>
           )}
 
           {/* ========================================================================= */}
@@ -1521,8 +1992,117 @@ export function PartnerDashboardView() {
           {/* ========================================================================= */}
           {activeTab === "withdrawals" && (
             <div className="space-y-6">
+              {/* Mobile: payouts */}
+              <div className="md:hidden">
+                <div className="fluid-card fluid-hero rounded-[5px] bg-[var(--foreground)] px-[18px] pt-[18px] text-[var(--background)]">
+                  <FluidBlobs />
+                  <span className="block font-mono text-[10px] font-semibold uppercase tracking-[0.08em] opacity-60">
+                    Available to withdraw
+                  </span>
+                  <div className="mt-1.5 font-headline text-[38px] font-bold leading-[1.1] tracking-[-0.03em]">
+                    ₹{kpis.withdrawableBalance.toLocaleString("en-IN")}
+                  </div>
+                  <p className="mt-1 text-xs opacity-65">Transferred by admin after review</p>
+                  <button
+                    type="button"
+                    disabled={kpis.withdrawableBalance <= 0}
+                    onClick={() => setShowWithdrawModal(true)}
+                    className="mt-4 mb-4 flex h-[38px] w-full items-center justify-center gap-1.5 rounded-[5px] bg-[var(--background)] text-[13px] font-semibold text-[var(--foreground)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <ArrowUpRight size={15} />
+                    <span>Request payout</span>
+                  </button>
+                  {withdrawals[0] && (
+                    <div className="flex justify-between gap-3 border-t border-[color-mix(in_srgb,var(--background)_14%,transparent)] py-3 text-[11.5px]">
+                      <span className="opacity-60">Last payout method</span>
+                      <span className="truncate font-mono">
+                        {withdrawals[0].payout_method === "upi"
+                          ? `UPI · ${withdrawals[0].account_details?.upi_id || ""}`
+                          : `Bank · ••${String(withdrawals[0].account_details?.account_number || "").slice(-4)}`}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-3.5 py-3">
+                    <span className="block font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[var(--muted-foreground)]">Transferred</span>
+                    <span className="mt-1 block font-headline text-xl font-bold tracking-tight text-[var(--foreground)]">
+                      ₹{kpis.amountTransferred.toLocaleString("en-IN")}
+                    </span>
+                    <span className="block text-[11px] text-[var(--muted-foreground)]">Paid to date</span>
+                  </div>
+                  <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-3.5 py-3">
+                    <span className="block font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[var(--muted-foreground)]">In review</span>
+                    <span className="mt-1 block font-headline text-xl font-bold tracking-tight text-[var(--foreground)]">
+                      ₹{kpis.pendingWithdrawalTotal.toLocaleString("en-IN")}
+                    </span>
+                    <span className="block text-[11px] text-[var(--muted-foreground)]">
+                      {withdrawals.filter((w) => w.status === "pending").length} request
+                      {withdrawals.filter((w) => w.status === "pending").length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                </div>
+
+                {withdrawalsByMonth.length === 0 ? (
+                  <div className="mt-4 rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-6 text-center text-xs text-[var(--muted-foreground)]">
+                    No payout requests yet.
+                  </div>
+                ) : (
+                  withdrawalsByMonth.map((group) => (
+                    <div key={group.label}>
+                      <div className="mt-5 mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted-foreground)]">
+                        {group.label}
+                      </div>
+                      <div className="overflow-hidden rounded-[5px] border border-[var(--border)] bg-[var(--card)] divide-y divide-[var(--border)]">
+                        {group.items.map((w) => {
+                          const StatusIcon = w.status === "transferred" ? Check : w.status === "rejected" ? XCircle : Clock;
+                          const account =
+                            w.payout_method === "upi"
+                              ? `UPI · ${w.account_details?.upi_id || ""}`
+                              : `Bank${w.account_details?.bank_name ? ` · ${w.account_details.bank_name}` : ""} ••${String(w.account_details?.account_number || "").slice(-4)}`;
+                          const when =
+                            w.status === "transferred"
+                              ? `Paid ${formatShortDate(w.transferred_at || w.created_at)}`
+                              : `Requested ${formatShortDate(w.created_at)}`;
+                          return (
+                            <div key={w.id} className="flex items-center gap-3 px-3.5 py-3">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[5px] border border-[var(--border)] text-[var(--muted-foreground)]">
+                                <StatusIcon size={15} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[13px] font-semibold text-[var(--foreground)]">{account}</span>
+                                <span className="block text-[11.5px] text-[var(--muted-foreground)]">{when}</span>
+                              </span>
+                              <span className="flex shrink-0 flex-col items-end gap-1.5">
+                                <span
+                                  className={`font-mono text-xs font-semibold ${
+                                    w.status === "rejected" ? "text-[var(--muted-foreground)] line-through" : "text-[var(--foreground)]"
+                                  }`}
+                                >
+                                  ₹{Number(w.amount).toLocaleString("en-IN")}
+                                </span>
+                                <span
+                                  className={`inline-flex h-5 items-center gap-1 rounded-[4px] border px-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
+                                    w.status === "transferred"
+                                      ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                                      : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]"
+                                  }`}
+                                >
+                                  {w.status === "transferred" ? "Paid" : w.status === "rejected" ? "Rejected" : "In review"}
+                                </span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
               {/* Payout Balances Overview */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="hidden md:grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-xs">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
                     Available Withdrawable
@@ -1572,7 +2152,7 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Withdrawals Transaction History */}
-              <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] overflow-hidden shadow-xs">
+              <div className="hidden md:block rounded-[5px] border border-[var(--border)] bg-[var(--card)] overflow-hidden shadow-xs">
                 <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
                   <h3 className="font-headline text-xs font-bold uppercase tracking-wider text-[var(--foreground)]">
                     Payout Requests History
@@ -1658,154 +2238,255 @@ export function PartnerDashboardView() {
           isOpen={Boolean(selectedUser)}
           onClose={() => setSelectedUser(null)}
           maxWidth="2xl"
+          variant="sheet"
         >
-          <div className="space-y-5">
+          <div className="space-y-4">
             {/* Customer Header */}
-            <div className="flex items-start justify-between border-b border-[var(--border)] pb-4">
-              <div>
-                <h3 className="font-headline text-base font-bold text-[var(--foreground)]">
-                  {selectedUser.businessName}
-                </h3>
-                <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
-                  Owner: {selectedUser.ownerName} {selectedUser.phone ? `• ${selectedUser.phone}` : ""}
-                </p>
-              </div>
-              <span
-                className={`rounded-[4px] px-2 py-0.5 text-[10px] font-mono font-semibold border ${
-                  selectedUser.userPlan === "pro"
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                    : selectedUser.userPlan === "trial"
-                    ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
-                    : "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border-zinc-500/20"
-                }`}
-              >
-                {selectedUser.userPlan === "trial" ? "Free Trial" : selectedUser.userPlan.toUpperCase()}
+            <div className="flex items-start gap-3 pt-1">
+              <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[5px] bg-[var(--accent)] font-headline text-base font-bold text-[var(--foreground)]">
+                {getInitials(selectedUser.businessName || selectedUser.ownerName)}
               </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-headline text-lg font-bold leading-tight text-[var(--foreground)]">
+                  {selectedUser.businessName || selectedUser.ownerName}
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                  {selectedUser.ownerName}
+                  {" · Joined "}
+                  {formatShortDate(selectedUser.createdAt)}
+                  {selectedUser.couponCode ? ` · Code ${selectedUser.couponCode}` : ""}
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex h-5 items-center rounded-[4px] border px-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
+                      selectedUser.userPlan === "pro"
+                        ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                        : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]"
+                    }`}
+                  >
+                    {selectedUser.userPlan === "trial" ? "Free trial" : selectedUser.userPlan}
+                  </span>
+                  {selectedUser.membershipExpiresAt && (
+                    <span className="inline-flex h-5 items-center rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                      Expires {formatShortDate(selectedUser.membershipExpiresAt)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedUser(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
             </div>
 
-            {/* Navigation Tabs */}
-            <div className="flex items-center gap-1 border-b border-[var(--border)] pb-2 text-xs">
-              {(["status", "refer_status", "company", "team", "notes"] as const).map((tab) => (
+            {/* Quick actions */}
+            {(() => {
+              const digits = (selectedUser.phone || "").replace(/\D/g, "");
+              const waNumber = digits.length === 10 ? `91${digits}` : digits;
+              const actions = [
+                { label: "Call", Icon: Phone, href: digits ? `tel:${selectedUser.phone}` : null },
+                { label: "WhatsApp", Icon: MessageSquare, href: waNumber ? `https://wa.me/${waNumber}` : null },
+                { label: "Email", Icon: Mail, href: selectedUser.email ? `mailto:${selectedUser.email}` : null },
+              ];
+              return (
+                <div className="grid grid-cols-3 gap-2">
+                  {actions.map(({ label, Icon, href }) =>
+                    href ? (
+                      <a
+                        key={label}
+                        href={href}
+                        target={label === "WhatsApp" ? "_blank" : undefined}
+                        rel={label === "WhatsApp" ? "noopener noreferrer" : undefined}
+                        className="flex h-14 flex-col items-center justify-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--card)] text-[11px] font-semibold text-[var(--foreground)] hover:bg-[var(--accent)]"
+                      >
+                        <Icon size={16} />
+                        {label}
+                      </a>
+                    ) : (
+                      <span
+                        key={label}
+                        className="flex h-14 flex-col items-center justify-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--card)] text-[11px] font-semibold text-[var(--muted-foreground)] opacity-50"
+                      >
+                        <Icon size={16} />
+                        {label}
+                      </span>
+                    )
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Segmented tabs */}
+            <div className="flex rounded-[5px] bg-[var(--accent)] p-[3px]">
+              {(["status", "refer_status", "company", "team"] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setDetailTab(tab)}
-                  className={`rounded-[4px] px-3 py-1.5 font-semibold capitalize transition-colors cursor-pointer ${
+                  className={`h-[30px] flex-1 rounded-[4px] text-xs transition-colors cursor-pointer ${
                     detailTab === tab
-                      ? "bg-[var(--foreground)] text-[var(--background)] shadow-xs"
-                      : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                      ? "bg-[var(--card)] font-semibold text-[var(--foreground)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                      : "font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
                   }`}
                 >
                   {tab === "status"
-                    ? "Card Flow Process"
+                    ? "Progress"
                     : tab === "refer_status"
-                    ? "Reward Status"
+                    ? "Reward"
                     : tab === "company"
-                    ? "Company Details"
-                    : tab === "team"
-                    ? `Team (${selectedUser.teamCount})`
-                    : "Notes"}
+                    ? "Company"
+                    : `Team (${selectedUser.teamCount})`}
                 </button>
               ))}
             </div>
 
-            {/* Sub-tab 1: Card Flow Process Checklist (1:1 with Admin!) */}
-            {detailTab === "status" && (
-              <div className="space-y-4">
-                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--background)] p-4 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="font-headline text-xs font-bold uppercase tracking-wider text-[var(--foreground)]">
-                        Lifecycle & Physical Card Production Checklist
-                      </h4>
-                      <p className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
-                        Partners manage onboarding greetings, designer hand-off, and follow-ups. Print &amp; courier steps update automatically from Designer / Admin.
+            {/* Sub-tab 1: Card Flow Progress (1:1 with Admin) */}
+            {detailTab === "status" && (() => {
+              const progress = getMilestoneProgress(selectedUser.cardProcess);
+              const nextEditableKey = LIFECYCLE_MILESTONES.find(
+                (m) => m.partnerEditable && !selectedUser.cardProcess?.[m.key]?.completed
+              )?.key;
+              const nextStep = LIFECYCLE_MILESTONES.find((m) => !selectedUser.cardProcess?.[m.key]?.completed);
+              const circumference = 2 * Math.PI * 22;
+              return (
+              <div className="space-y-3">
+                <div className="fluid-card fluid-soft rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4">
+                  <FluidBlobs />
+                  <div className="flex items-center gap-3.5">
+                    <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
+                      <circle cx="26" cy="26" r="22" fill="none" stroke="var(--accent)" strokeWidth="5" />
+                      <circle
+                        cx="26"
+                        cy="26"
+                        r="22"
+                        fill="none"
+                        stroke="var(--foreground)"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={circumference}
+                        strokeDashoffset={circumference * (1 - progress.done / progress.total)}
+                        transform="rotate(-90 26 26)"
+                      />
+                    </svg>
+                    <div className="min-w-0">
+                      <div className="font-headline text-[26px] font-bold tracking-[-0.03em] text-[var(--foreground)]">
+                        {progress.done}
+                        <small className="text-[13px] font-semibold tracking-normal text-[var(--muted-foreground)]"> / {progress.total} steps</small>
+                      </div>
+                      <p className="text-[11.5px] text-[var(--muted-foreground)]">
+                        {nextStep ? `Next: ${nextStep.title}` : "All steps complete"}
                       </p>
                     </div>
                   </div>
+                </div>
 
-                  {/* Checklist */}
-                  <div className="space-y-3 pt-2">
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-3.5 py-1.5">
                     {LIFECYCLE_MILESTONES.map((step, idx) => {
                       const stepData = selectedUser.cardProcess?.[step.key];
                       const isCompleted = Boolean(stepData?.completed);
                       const isToggling = togglingMilestoneKey === step.key;
                       const canEdit = step.partnerEditable;
+                      const isNext = step.key === nextEditableKey;
+                      const isLast = idx === LIFECYCLE_MILESTONES.length - 1;
 
                       return (
-                        <div
-                          key={step.key}
-                          className="flex items-start gap-3 p-2 rounded-[5px] hover:bg-[var(--accent)]/30 transition-colors"
-                        >
+                        <div key={step.key} className="relative flex gap-3 py-2.5">
+                          {!isLast && (
+                            <span
+                              aria-hidden
+                              className={`absolute left-[11px] top-[34px] -bottom-2.5 w-[1.5px] ${
+                                isCompleted ? "bg-[var(--foreground)]" : "bg-[var(--border)]"
+                              }`}
+                            />
+                          )}
                           <button
                             type="button"
                             disabled={!canEdit || isToggling}
                             onClick={() => canEdit && handleToggleMilestone(step.key, !isCompleted)}
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-all ${
-                              canEdit ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+                            className={`relative z-[1] flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors ${
+                              canEdit ? "cursor-pointer" : "cursor-not-allowed"
                             } ${
                               isCompleted
-                                ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)] shadow-xs"
-                                : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--foreground)] text-[var(--muted-foreground)]"
+                                ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                                : isNext
+                                ? "border-[var(--foreground)] bg-[var(--card)] text-[var(--foreground)]"
+                                : "border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--foreground)]"
                             }`}
-                            title={!canEdit ? "Updated by Designer / Admin" : undefined}
+                            title={!canEdit ? "Updated by Designer / Admin" : isCompleted ? "Mark as not done" : "Mark as done"}
+                            aria-label={`${step.title}: ${isCompleted ? "done" : "not done"}`}
                           >
                             {isToggling ? (
                               <Loader2 size={11} className="animate-spin" />
                             ) : isCompleted ? (
-                              <Check size={12} strokeWidth={2.8} />
+                              <Check size={12} strokeWidth={2.6} />
+                            ) : !canEdit ? (
+                              <Lock size={11} />
                             ) : (
-                              <span className="font-mono text-[9px] font-semibold">{idx + 1}</span>
+                              <span className="font-mono text-[10px] font-semibold">{idx + 1}</span>
                             )}
                           </button>
 
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`text-xs font-semibold ${
-                                  isCompleted ? "text-[var(--foreground)]" : "text-[var(--muted-foreground)]"
-                                }`}
-                              >
-                                {step.title}
+                            <div
+                              className={`text-[12.5px] leading-snug ${
+                                isCompleted || isNext
+                                  ? "font-semibold text-[var(--foreground)]"
+                                  : "font-medium text-[var(--muted-foreground)]"
+                              }`}
+                            >
+                              {step.title}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]">
+                              <span>
+                                {isCompleted && stepData?.updated_at
+                                  ? formatShortDate(stepData.updated_at)
+                                  : step.description}
                               </span>
                               {!canEdit && (
-                                <span className="rounded-[4px] border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 text-[9px] font-mono text-[var(--muted-foreground)]">
+                                <span className="inline-flex h-[18px] items-center rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 font-mono text-[9px] font-semibold uppercase">
                                   Designer / Admin
                                 </span>
                               )}
-                              {isCompleted && (
-                                <span className="rounded-[4px] border border-[var(--border)] bg-[var(--accent)] px-1.5 py-0.5 text-[9px] font-mono text-[var(--foreground)]">
-                                  Done
-                                </span>
-                              )}
                             </div>
-                            <p className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
-                              {step.description}
-                            </p>
+                            {isNext && !isToggling && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMilestone(step.key, true)}
+                                className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-[5px] bg-[var(--foreground)] px-3 text-xs font-semibold text-[var(--background)] cursor-pointer"
+                              >
+                                <Check size={13} />
+                                Mark done
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
                     })}
-                  </div>
+                </div>
 
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4">
                   {/* Schedule Follow-up Reminder (Syncs with Admin) */}
-                  <div className="pt-3 border-t border-[var(--border)] space-y-2">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)] block">
-                      Schedule Follow-Up Reminder (Synced with Admin)
+                  <div className="space-y-2">
+                    <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[var(--muted-foreground)] block">
+                      Schedule a follow-up · synced with admin
                     </span>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="date"
                         value={partnerFollowupDate}
                         onChange={(e) => setPartnerFollowupDate(e.target.value)}
-                        className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-xs text-[var(--foreground)] outline-none"
+                        className="h-10 sm:h-auto rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 sm:px-2.5 py-1.5 text-[13px] sm:text-xs text-[var(--foreground)] outline-none"
                       />
                       <input
                         type="text"
                         value={partnerFollowupNote}
                         onChange={(e) => setPartnerFollowupNote(e.target.value)}
                         placeholder="e.g. Call tomorrow for card confirmation..."
-                        className="flex-1 rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs text-[var(--foreground)] outline-none"
+                        className="h-10 sm:h-auto flex-1 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] sm:text-xs text-[var(--foreground)] outline-none"
                       />
                       <button
                         type="button"
@@ -1837,7 +2518,7 @@ export function PartnerDashboardView() {
                             setSavingPartnerFollowup(false);
                           }
                         }}
-                        className="rounded-[5px] bg-[var(--foreground)] text-[var(--background)] px-3 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                        className="h-10 sm:h-auto rounded-[5px] bg-[var(--foreground)] text-[var(--background)] px-3 py-1.5 text-[13px] sm:text-xs font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
                       >
                         {savingPartnerFollowup ? "Saving..." : "Schedule"}
                       </button>
@@ -1860,7 +2541,8 @@ export function PartnerDashboardView() {
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Sub-tab 2: Refer Status */}
             {detailTab === "refer_status" && (
@@ -1937,6 +2619,9 @@ export function PartnerDashboardView() {
                     <span className="font-semibold text-[var(--foreground)]">{selectedUser.address || "—"}</span>
                   </div>
                 </div>
+                <p className="border-t border-[var(--border)] pt-3 text-[11px] text-[var(--muted-foreground)]">
+                  Referral record created on {formatDate(selectedUser.createdAt)}.
+                </p>
               </div>
             )}
 
@@ -1965,12 +2650,6 @@ export function PartnerDashboardView() {
               </div>
             )}
 
-            {/* Sub-tab 5: Notes */}
-            {detailTab === "notes" && (
-              <div className="rounded-[5px] border border-[var(--border)] bg-[var(--background)] p-4 text-xs text-[var(--muted-foreground)]">
-                Internal referral record created on {formatDate(selectedUser.createdAt)}.
-              </div>
-            )}
           </div>
         </Modal>
       )}
@@ -2299,47 +2978,27 @@ export function PartnerDashboardView() {
       )}
 
       {/* Mobile Bottom Navigation Bar (< md, matching main app shell UI) */}
-      <nav className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-xl pb-safe">
-        <div className="mx-auto flex max-w-lg items-center justify-around px-2 py-1.5">
+      <nav className="md:hidden fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+12px)] z-40 mx-auto flex h-[62px] max-w-lg gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--card)]/90 p-1.5 shadow-[0_10px_30px_-12px_rgba(0,0,0,0.18)] backdrop-blur-xl">
+        {([
+          { key: "referrals", label: "Referrals", Icon: Users },
+          { key: "coupon", label: "Code & Link", Icon: Tag },
+          { key: "withdrawals", label: "Payouts", Icon: Wallet },
+        ] as const).map(({ key, label, Icon }) => (
           <button
+            key={key}
             type="button"
-            onClick={() => handleTabChange("referrals")}
-            className={`flex flex-1 flex-col items-center gap-0.5 rounded-[5px] py-1 font-mono text-[10px] font-medium cursor-pointer ${
-              activeTab === "referrals"
-                ? "text-[var(--foreground)] font-semibold"
-                : "text-[var(--muted-foreground)]"
+            onClick={() => handleTabChange(key)}
+            aria-current={activeTab === key ? "page" : undefined}
+            className={`flex flex-1 flex-col items-center justify-center gap-[3px] rounded-[4px] text-[10.5px] cursor-pointer transition-colors ${
+              activeTab === key
+                ? "bg-[var(--foreground)] text-[var(--background)] font-semibold"
+                : "text-[var(--muted-foreground)] font-medium"
             }`}
           >
-            <Users size={18} strokeWidth={activeTab === "referrals" ? 2.2 : 1.7} />
-            <span>Referrals ({referrals.length})</span>
+            <Icon size={19} strokeWidth={activeTab === key ? 2.1 : 1.8} />
+            <span>{label}</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => handleTabChange("coupon")}
-            className={`flex flex-1 flex-col items-center gap-0.5 rounded-[5px] py-1 font-mono text-[10px] font-medium cursor-pointer ${
-              activeTab === "coupon"
-                ? "text-[var(--foreground)] font-semibold"
-                : "text-[var(--muted-foreground)]"
-            }`}
-          >
-            <Tag size={18} strokeWidth={activeTab === "coupon" ? 2.2 : 1.7} />
-            <span>Code &amp; Link</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleTabChange("withdrawals")}
-            className={`flex flex-1 flex-col items-center gap-0.5 rounded-[5px] py-1 font-mono text-[10px] font-medium cursor-pointer ${
-              activeTab === "withdrawals"
-                ? "text-[var(--foreground)] font-semibold"
-                : "text-[var(--muted-foreground)]"
-            }`}
-          >
-            <Wallet size={18} strokeWidth={activeTab === "withdrawals" ? 2.2 : 1.7} />
-            <span>Payouts</span>
-          </button>
-        </div>
+        ))}
       </nav>
     </div>
   );

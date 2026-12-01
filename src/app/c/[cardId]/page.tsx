@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { getCardAndProfile } from "@/features/public-profile/lib/card-lookup";
 import { buildCardMetadata } from "@/features/public-profile/lib/card-page-metadata";
 import CardPageView from "@/features/public-profile/components/card-page-view";
@@ -9,7 +9,7 @@ import type { Metadata } from "next";
  * NFC tag / printed QR code under /c/<id> still resolves. New links
  * should use the vanity route at /[slug] instead (see lib/deeplink.ts).
  */
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export async function generateMetadata({
   params,
@@ -28,6 +28,11 @@ export default async function CardPage({
   const { cardId } = await params;
   const result = await getCardAndProfile(cardId);
   if (!result) notFound();
+
+  const handle = result.profile.username || result.card.public_slug;
+  if (handle) {
+    permanentRedirect(`/${encodeURIComponent(handle)}`);
+  }
 
   return <CardPageView card={result.card} profile={result.profile} />;
 }

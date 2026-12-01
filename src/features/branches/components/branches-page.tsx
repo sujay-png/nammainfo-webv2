@@ -23,6 +23,7 @@ import UpgradeToProModal from "@/components/UpgradeToProModal";
 import BuyTeamCardsModal from "@/components/BuyTeamCardsModal";
 import { createClient } from "@/supabase/client";
 import { getCurrentUser } from "@/supabase/current-user";
+import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 import { getMembership } from "@/lib/membership";
 import type { Employee, Profile } from "@/supabase/database-types";
 import { MAX_BRANCHES, type Branch } from "../types";
@@ -37,7 +38,7 @@ import BranchEditor from "./branch-editor";
  * else comes from the main profile.
  */
 function OwnerBranchesPage() {
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { user: ctxUser, profile, setProfile, loading: profileLoading } = useCurrentProfile();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [employees, setEmployees] = useState<Pick<Employee, "id" | "slug" | "branch_id">[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,16 +50,17 @@ function OwnerBranchesPage() {
   const [copied, setCopied] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const user = await getCurrentUser();
+  const load = useCallback(async (forceProfile = false) => {
+    const user = ctxUser || (await getCurrentUser());
     if (!user) return;
     const supabase = createClient();
+    const needProfile = forceProfile || !profile;
     const [{ data: p }, { data: emps }, res] = await Promise.all([
-      supabase.from("profiles").select("*").eq("id", user.id).single(),
+      needProfile ? supabase.from("profiles").select("*").eq("id", user.id).single() : Promise.resolve({ data: profile }),
       supabase.from("employees").select("*").eq("owner_id", user.id),
       listMyBranches(user.id),
     ]);
-    if (p) setProfile(p as unknown as Profile);
+    if (needProfile && p) setProfile(p as unknown as Profile);
     setEmployees(((emps ?? []) as unknown as Employee[]).map((e) => ({ id: e.id, slug: e.slug, branch_id: e.branch_id ?? null })));
     if (res.ok) {
       setBranches(res.data);
@@ -68,11 +70,13 @@ function OwnerBranchesPage() {
       if (!res.missingTable) setMessage(res.error);
     }
     setLoading(false);
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctxUser?.id, Boolean(profile)]);
 
   useEffect(() => {
+    if (profileLoading) return; // wait for the shared profile so it is not fetched twice
     load();
-  }, [load]);
+  }, [load, profileLoading, ctxUser]);
 
   const teamCount = useMemo(() => {
     const m = new Map<string, number>();

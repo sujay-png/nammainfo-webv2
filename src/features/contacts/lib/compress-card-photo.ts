@@ -41,12 +41,15 @@ export async function compressCardPhoto(file: File): Promise<CompressedPhoto> {
   let scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
 
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Canvas not available");
+      // Fill white first so transparent PNGs/screenshots don't turn black in JPEG fallback
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img.source, 0, 0, canvas.width, canvas.height);
@@ -58,12 +61,12 @@ export async function compressCardPhoto(file: File): Promise<CompressedPhoto> {
         format = "jpeg"; // e.g. older Safari can't encode WebP
         blob = await toBlob(canvas, "image/jpeg", quality);
       }
-      while (blob && blob.size > TARGET_BYTES && quality > 0.56) {
+      while (blob && blob.size > TARGET_BYTES && quality > 0.48) {
         quality -= 0.08;
         blob = await toBlob(canvas, format === "webp" ? "image/webp" : "image/jpeg", quality);
       }
       if (blob && blob.size <= HARD_LIMIT) return { blob, format };
-      scale *= 0.8; // still too big (very busy photo): make it a bit smaller
+      scale *= 0.75; // still too big (very busy photo): make it a bit smaller
     }
     throw new Error("Photo is too large");
   } finally {

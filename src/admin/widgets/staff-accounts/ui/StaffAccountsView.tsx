@@ -20,18 +20,14 @@ import {
 import { Button } from "@/admin/shared/ui/Button";
 import { Modal } from "@/admin/shared/ui/Modal";
 import { formatDate } from "@/admin/shared/lib/formatters";
+import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
+import {
+  fetchStaffAccounts,
+  invalidateStaffCache,
+  peekStaffCache,
+  type StaffAccount,
+} from "@/admin/entities/staff/api/staff-api";
 
-interface StaffAccount {
-  id: string;
-  email: string;
-  name: string;
-  role: "admin" | "designer" | "campaign_manager" | "partner";
-  isAdmin: boolean;
-  isCampaignManager?: boolean;
-  isPartner?: boolean;
-  createdAt: string;
-  status: string;
-}
 
 interface SearchedUser {
   id: string;
@@ -46,9 +42,10 @@ interface SearchedUser {
   avatarUrl?: string | null;
 }
 
-export const StaffAccountsView: React.FC = () => {
-  const [staffList, setStaffList] = useState<StaffAccount[]>([]);
-  const [loading, setLoading] = useState(true);
+export const StaffAccountsView: React.FC<{ isActive?: boolean }> = ({ isActive }) => {
+  // Paint prefetched / previously loaded staff at once; fetchStaff refreshes after.
+  const [staffList, setStaffList] = useState<StaffAccount[]>(() => peekStaffCache() || []);
+  const [loading, setLoading] = useState(() => !peekStaffCache());
   const [error, setError] = useState<string | null>(null);
 
   // Create Modal State
@@ -125,7 +122,7 @@ export const StaffAccountsView: React.FC = () => {
       if (!res.ok) throw new Error(data.error || "Failed to assign partner");
 
       setAssignSuccess(data.message || "Assigned successfully!");
-      fetchStaff();
+      fetchStaff({ force: true });
       setTimeout(() => {
         setIsPartnerOpen(false);
         setSearchEmail("");
@@ -139,14 +136,13 @@ export const StaffAccountsView: React.FC = () => {
     }
   };
 
-  const fetchStaff = async () => {
-    setLoading(true);
+  // After a create / update / delete, or on Refresh, pass force so the cache is bypassed.
+  const fetchStaff = async (options?: { force?: boolean; silent?: boolean }) => {
+    if (!options?.silent) setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/staff");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to load staff accounts");
-      setStaffList(data.staff || []);
+      if (options?.force) invalidateStaffCache();
+      setStaffList(await fetchStaffAccounts(Boolean(options?.force)));
     } catch (err: any) {
       setError(err.message || "Failed to load staff accounts");
     } finally {
@@ -155,8 +151,14 @@ export const StaffAccountsView: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchStaff();
+    fetchStaff({ silent: Boolean(peekStaffCache()) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Back on this tab: refresh quietly (reuses data younger than 30 s).
+  useTabReactivate(isActive, () => {
+    fetchStaff({ silent: true });
+  });
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,7 +184,7 @@ export const StaffAccountsView: React.FC = () => {
       setCreateName("");
       setCreateEmail("");
       setCreatePassword("");
-      fetchStaff();
+      fetchStaff({ force: true });
     } catch (err: any) {
       setCreateError(err.message || "Failed to create account");
     } finally {
@@ -234,7 +236,7 @@ export const StaffAccountsView: React.FC = () => {
       if (!res.ok) throw new Error(data.error || "Failed to delete account");
 
       setDeleteTarget(null);
-      fetchStaff();
+      fetchStaff({ force: true });
     } catch (err: any) {
       alert(`Delete error: ${err.message}`);
     } finally {
@@ -256,7 +258,7 @@ export const StaffAccountsView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={fetchStaff} disabled={loading}>
+          <Button variant="secondary" size="sm" onClick={() => fetchStaff({ force: true })} disabled={loading}>
             <RefreshCw size={13} className={loading ? "animate-spin mr-1.5" : "mr-1.5"} />
             Refresh
           </Button>

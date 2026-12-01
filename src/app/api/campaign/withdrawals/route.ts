@@ -1,41 +1,27 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
-import { createAdminClient } from "@/supabase/admin";
+import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const cookieStore = cookies();
-    const supabaseUser = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabaseUser.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requirePartnerAuth(request);
+    if (!auth.authorized) {
+      return auth.response;
     }
 
-    const admin = createAdminClient();
-
-    const { data: withdrawals, error } = await admin
-      .from("campaign_withdrawals")
-      .select("*")
-      .eq("campaign_manager_id", user.id)
-      .order("created_at", { ascending: false });
+    const admin = auth.adminSupabase;
+    const { data: withdrawals, error } = await fetchAllRows((from, to) =>
+      admin
+        .from("campaign_withdrawals")
+        .select("id, amount, payout_method, account_details, status, notes, created_at, transferred_at")
+        .eq("campaign_manager_id", auth.userId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to)
+    );
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -53,46 +39,14 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const cookieStore = cookies();
-    const supabaseUser = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          get(name: string) {
-            return cookieStore.get(name)?.value;
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabaseUser.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requirePartnerAuth(req);
+    if (!auth.authorized) {
+      return auth.response;
     }
 
-    const admin = createAdminClient();
-
-    // Verify manager
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("id, owner_name, business_name, email, is_partner, is_campaign_manager, role")
-      .eq("id", user.id)
-      .single();
-
-    const isPartner = Boolean(
-      (profile as any)?.is_partner ||
-      profile?.is_campaign_manager ||
-      profile?.role === "partner" ||
-      profile?.role === "campaign_manager"
-    );
-
-    if (!profile || !isPartner) {
-      return NextResponse.json({ error: "Forbidden: Not an authorized Partner" }, { status: 403 });
-    }
+    const admin = auth.adminSupabase;
+    const profile = auth.profile;
+    const userId = auth.userId;
 
     const body = await req.json();
     const amount = Number(body.amount);
@@ -123,21 +77,22 @@ export async function POST(req: Request) {
       }
     }
 
-    // Calculate current available balance
-    const { data: referrals } = await admin
-      .from("referrals")
-      .select("amount_converted")
-      .eq("campaign_manager_id", user.id);
+    // Fetch referrals and existing withdrawals in parallel
+    const [{ data: referrals }, { data: withdrawals }] = await Promise.all([
+      admin
+        .from("referrals")
+        .select("amount_converted")
+        .eq("campaign_manager_id", userId),
+      admin
+        .from("campaign_withdrawals")
+        .select("amount, status")
+        .eq("campaign_manager_id", userId),
+    ]);
 
     const totalConverted = (referrals || []).reduce(
       (sum, r) => sum + (Number(r.amount_converted) || 0),
       0
     );
-
-    const { data: withdrawals } = await admin
-      .from("campaign_withdrawals")
-      .select("amount, status")
-      .eq("campaign_manager_id", user.id);
 
     let totalTransferredOrPending = 0;
     (withdrawals || []).forEach((w) => {
@@ -159,11 +114,10 @@ export async function POST(req: Request) {
       );
     }
 
-    // Insert withdrawal request
     const { data: newWithdrawal, error: insertErr } = await admin
       .from("campaign_withdrawals")
       .insert({
-        campaign_manager_id: user.id,
+        campaign_manager_id: userId,
         amount,
         payout_method: payoutMethod,
         account_details: accountDetails,
@@ -189,7 +143,7 @@ export async function POST(req: Request) {
       }.`,
       entityType: "withdrawal",
       entityId: newWithdrawal.id,
-      profileId: user.id,
+      profileId: userId,
     });
 
     return NextResponse.json({

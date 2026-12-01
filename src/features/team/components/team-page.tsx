@@ -5,6 +5,7 @@ import EmployeeGate from "@/components/auth/owner-or-employee-gate";
 import { useEffect, useState, useCallback } from "react";
 import { createClient } from "@/supabase/client";
 import { getCurrentUser } from "@/supabase/current-user";
+import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 import type { Profile, Employee } from "@/supabase/database-types";
 import { initials } from "@/lib/utils";
 import dynamic from "next/dynamic";
@@ -43,7 +44,7 @@ import { uniqueSlug, type Branch } from "@/features/branches/types";
 import { absolute, displayLink, employeePath } from "@/features/branches/lib/paths";
 
 function OwnerTeamPage() {
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { user: ctxUser, profile, setProfile, loading: profileLoading } = useCurrentProfile();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,13 +77,16 @@ function OwnerTeamPage() {
   } | null>(null);
   const [photoUploading, setPhotoUploading] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceProfile = false) => {
     const supabase = createClient();
-    const user = await getCurrentUser();
+    const user = ctxUser || (await getCurrentUser());
     if (!user) return;
 
+    const needProfile = forceProfile || !profile;
     const [{ data: p }, { data: emps }, br] = await Promise.all([
-      supabase.from("profiles").select("*").eq("id", user.id).single(),
+      needProfile
+        ? supabase.from("profiles").select("*").eq("id", user.id).single()
+        : Promise.resolve({ data: profile }),
       supabase
         .from("employees")
         .select("*")
@@ -91,18 +95,20 @@ function OwnerTeamPage() {
       listMyBranches(user.id),
     ]);
 
-    if (p) setProfile(p as unknown as Profile);
+    if (needProfile && p) setProfile(p as unknown as Profile);
     if (emps) setEmployees(emps as unknown as Employee[]);
     if (br.ok) setBranches(br.data);
     setLoading(false);
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctxUser?.id, Boolean(profile)]);
 
   useEffect(() => {
-    load();
+    if (profileLoading) return; // wait for the shared profile so it is not fetched twice
+    load(false);
 
     const onVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
-        load();
+        load(true);
       }
     };
     window.addEventListener("focus", onVisibilityOrFocus);
@@ -112,7 +118,7 @@ function OwnerTeamPage() {
       window.removeEventListener("focus", onVisibilityOrFocus);
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
     };
-  }, [load]);
+  }, [load, profileLoading, ctxUser]);
 
   /** A database error in words the owner can act on. */
   function teamError(action: string, err: { message?: string; code?: string } | null | undefined) {

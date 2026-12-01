@@ -17,6 +17,7 @@ import { getCurrentUser } from "@/supabase/current-user";
 import { useTheme } from "@/hooks/use-theme";
 import InstallAppPrompt from "@/features/install-app/components/add-to-home-screen-popup";
 import { AccountProvider } from "@/components/providers/account-provider";
+import { CurrentProfileProvider, useCurrentProfile } from "@/components/providers/current-profile-provider";
 import RequireBusinessType from "@/features/business-type/components/business-type-required-popup";
 import RequirePhone from "@/features/phone-required/components/phone-required-popup";
 import { formatIndianMobile } from "@/lib/phone";
@@ -35,9 +36,24 @@ export default function DashboardShell({
 }: {
   children: React.ReactNode;
 }) {
+  return (
+    <CurrentProfileProvider>
+      <AccountProvider>
+        <DashboardShellInner>{children}</DashboardShellInner>
+      </AccountProvider>
+    </CurrentProfileProvider>
+  );
+}
+
+function DashboardShellInner({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const { colorTheme, setColorTheme } = useTheme();
+  const { user: ctxUser, profile: ctxProfile, loading: profileLoading, refresh: refreshProfile } = useCurrentProfile();
   const [isStandalone, setIsStandalone] = useState(false);
   const [isCampaignManager, setIsCampaignManager] = useState(false);
   const [needsTypeFor, setNeedsTypeFor] = useState<string | null>(null);
@@ -61,29 +77,18 @@ export default function DashboardShell({
     };
   }, []);
 
-  // Sync color theme and bounce admin accounts out of user dashboard
+  // Sync color theme and bounce admin accounts out of user dashboard using shared profile
   useEffect(() => {
+    if (profileLoading || !ctxUser) return;
+
     (async () => {
       const supabase = createClient();
-      const user = await getCurrentUser();
-      if (!user) return;
 
       const isAdminClaim =
-        user.app_metadata?.is_admin === true ||
-        user.app_metadata?.role === "admin";
+        ctxUser.app_metadata?.is_admin === true ||
+        ctxUser.app_metadata?.role === "admin";
 
-      if (isAdminClaim) {
-        router.replace("/admin");
-        return;
-      }
-
-      const { data: adminProf } = await supabase
-        .from("profiles")
-        .select("is_admin")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (adminProf?.is_admin) {
+      if (isAdminClaim || (ctxProfile as any)?.is_admin) {
         router.replace("/admin");
         return;
       }
@@ -95,34 +100,7 @@ export default function DashboardShell({
       } catch {}
       flushPendingSaves();
 
-      // Employees use their company's colour theme; still check if they are an active Partner.
-      if ((user.user_metadata as { role?: string } | undefined)?.role === "employee") {
-        const { data: rec } = await supabase.rpc("my_employee_record");
-        const ownerTheme = (Array.isArray(rec) ? rec[0] : rec)?.owner_theme as string | undefined;
-        if (ownerTheme && ownerTheme !== colorTheme) setColorTheme(ownerTheme);
-        const { data: empProf } = await supabase
-          .from("profiles")
-          .select("is_partner, is_campaign_manager, role")
-          .eq("id", user.id)
-          .maybeSingle();
-        if (
-          (empProf as any)?.is_partner ||
-          empProf?.is_campaign_manager ||
-          empProf?.role === "partner" ||
-          empProf?.role === "campaign_manager"
-        ) {
-          setIsCampaignManager(true);
-        }
-        return;
-      }
-
-      const { data } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .single();
-
-      const row = data as {
+      const row = ctxProfile as {
         theme?: string;
         business_name?: string | null;
         business_type?: string | null;
@@ -132,6 +110,22 @@ export default function DashboardShell({
         role?: string;
       } | null;
 
+      // Employees use their company's colour theme; still check if they are an active Partner.
+      if ((ctxUser.user_metadata as { role?: string } | undefined)?.role === "employee") {
+        const { data: rec } = await supabase.rpc("my_employee_record");
+        const ownerTheme = (Array.isArray(rec) ? rec[0] : rec)?.owner_theme as string | undefined;
+        if (ownerTheme && ownerTheme !== colorTheme) setColorTheme(ownerTheme);
+        if (
+          row?.is_partner ||
+          row?.is_campaign_manager ||
+          row?.role === "partner" ||
+          row?.role === "campaign_manager"
+        ) {
+          setIsCampaignManager(true);
+        }
+        return;
+      }
+
       if (row?.is_partner || row?.is_campaign_manager || row?.role === "partner" || row?.role === "campaign_manager") {
         setIsCampaignManager(true);
       }
@@ -140,29 +134,24 @@ export default function DashboardShell({
         setColorTheme(saved);
       }
 
-      // Business type is required for owners who have set up a business.
-      // (Skipped for people who only signed up to save someone's card, and
-      // until the business_type column exists.)
       if (row && "business_type" in row && !row.business_type && row.business_name?.trim()) {
-        setNeedsTypeFor(user.id);
+        setNeedsTypeFor(ctxUser.id);
       }
 
-      // Mobile number is required. Use the one given at sign-up if the
-      // profile doesn't have it yet; otherwise ask once.
       if (row && !row.phone?.trim()) {
-        const fromSignup = formatIndianMobile((user.user_metadata as { phone?: string } | undefined)?.phone);
+        const fromSignup = formatIndianMobile((ctxUser.user_metadata as { phone?: string } | undefined)?.phone);
         if (fromSignup) {
-          await supabase.from("profiles").update({ phone: fromSignup } as Record<string, unknown>).eq("id", user.id);
+          await supabase.from("profiles").update({ phone: fromSignup } as Record<string, unknown>).eq("id", ctxUser.id);
+          await refreshProfile();
         } else {
-          setNeedsPhoneFor(user.id);
+          setNeedsPhoneFor(ctxUser.id);
         }
       }
     })();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+  }, [profileLoading, ctxUser?.id, (ctxProfile as any)?.is_admin, (ctxProfile as any)?.theme, (ctxProfile as any)?.is_partner, (ctxProfile as any)?.is_campaign_manager]);
 
   return (
-    <AccountProvider>
     <div className="flex min-h-dvh flex-col bg-[var(--background)]">
       {/* Top bar — hidden when added to home screen (PWA standalone mode) */}
       <header
@@ -274,6 +263,5 @@ export default function DashboardShell({
         </div>
       </nav>
     </div>
-    </AccountProvider>
   );
 }

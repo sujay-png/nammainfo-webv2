@@ -2,8 +2,18 @@ import { NextResponse } from "next/server";
 import { requireStaffAuth } from "@/admin/shared/lib/admin-auth";
 import { buildPublicCardUrl } from "@/admin/shared/lib/card-urls";
 import { legacyOrderStatusToStage, type FulfillmentStage } from "@/lib/fulfillment/state-machine";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
+
+const FULFILLMENT_JOB_COLUMNS =
+  "id, profile_id, order_id, job_type, stage, card_quantity, master_template_url, design_notes, shipping_address, courier_name, tracking_number, sent_to_designer_at, printed_at, posted_at, delivered_at, last_updated_by_role, last_updated_by_name, created_at, updated_at";
+const FULFILLMENT_ITEM_COLUMNS =
+  "id, job_id, profile_id, target_type, employee_id, branch_id, display_name, designation, phone, photo_url, public_card_url, design_mode, design_file_url, design_notes, is_printed, created_at";
+const FULFILLMENT_PROFILE_COLUMNS =
+  "id, business_name, owner_name, phone, email, username, slug, subscription_plan, logo_url, avatar_url, default_card_template_url, default_card_design_notes";
+const FALLBACK_ORDER_COLUMNS =
+  "id, profile_id, order_type, card_quantity, status, design_url, shipping_address, created_at, updated_at";
 
 export async function GET(request: Request) {
   const auth = await requireStaffAuth(request);
@@ -14,42 +24,35 @@ export async function GET(request: Request) {
   try {
     const supabase = auth.adminSupabase;
 
-    // Fetch canonical fulfillment_jobs + items
-    const { data: jobsData, error: jobsErr } = await supabase
-      .from("fulfillment_jobs")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    // Fetch profiles, employees, branches, and orders so Designer & Admin have full context
-    const [{ data: profiles }, { data: employees }, { data: branches }] = await Promise.all([
+    // 1. Fetch canonical fulfillment_jobs first (paged past 1,000-row cap)
+    const { data: rawJobsData, error: jobsErr } = await fetchAllRows((from, to) =>
       supabase
-        .from("profiles")
-        .select(
-          "id, business_name, owner_name, email, phone, avatar_url, logo_url, username, slug, subscription_plan, status, membership_expires_at, referred_by, referred_by_code, default_card_template_url, default_card_design_notes, card_process"
-        ),
-      supabase
-        .from("employees")
-        .select("id, owner_id, name, designation, email, phone, slug, avatar_url, branch_id, is_active, card_design_mode, card_design_url, card_design_notes")
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("branches")
-        .select("id, owner_id, name, slug, contact_person, contact_title, phone, city, logo_url, cover_url, is_active, card_design_mode, card_design_url, card_design_notes")
-        .order("sort_order", { ascending: true }),
-    ]);
+        .from("fulfillment_jobs")
+        .select(FULFILLMENT_JOB_COLUMNS)
+        .order("created_at", { ascending: false })
+        .range(from, to)
+    );
+    const jobsData = rawJobsData || [];
 
-    const profileMap = new Map<string, any>((profiles || []).map((p: any) => [p.id, p]));
-    const employeeMap = new Map<string, any>((employees || []).map((e: any) => [e.id, e]));
-    const branchMap = new Map<string, any>((branches || []).map((b: any) => [b.id, b]));
-
-    // Fallback: if fulfillment_jobs table doesn't exist yet in DB, synthesize from orders + active trials
+    // Fallback: if fulfillment_jobs table doesn't exist yet in DB, synthesize from orders + profiles
     if (jobsErr) {
       console.warn("[Staff Fulfillment API] Falling back to orders+profiles:", jobsErr.message);
-      const { data: rawOrders } = await supabase
-        .from("orders")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const [ordersRes, profilesRes] = await Promise.all([
+        fetchAllRows((from, to) =>
+          supabase
+            .from("orders")
+            .select(FALLBACK_ORDER_COLUMNS)
+            .order("created_at", { ascending: false })
+            .range(from, to)
+        ),
+        fetchAllRows((from, to) =>
+          supabase.from("profiles").select(FULFILLMENT_PROFILE_COLUMNS).range(from, to)
+        ),
+      ]);
+      const rawOrders = ordersRes.data || [];
+      const profileMap = new Map<string, any>((profilesRes.data || []).map((p: any) => [p.id, p]));
 
-      const syntheticJobs = (rawOrders || [])
+      const syntheticJobs = rawOrders
         .filter((o: any) => o.order_type !== "renewal")
         .map((o: any) => {
           const p = profileMap.get(o.profile_id);
@@ -115,40 +118,66 @@ export async function GET(request: Request) {
       return NextResponse.json({ jobs: syntheticJobs, fallback: true });
     }
 
-    const jobIds = (jobsData || []).map((j: any) => j.id);
-    let itemsByJob = new Map<string, any[]>();
+    // 2. Fetch all dependents (profiles, job items, employees, branches) in ONE parallel wave
+    const profileIds = Array.from(new Set(jobsData.map((j: any) => j.profile_id).filter(Boolean)));
+    const jobIds = jobsData.map((j: any) => j.id).filter(Boolean);
 
-    if (jobIds.length > 0) {
-      const { data: itemsData } = await supabase
-        .from("fulfillment_job_items")
-        .select("*")
-        .in("job_id", jobIds)
-        .order("created_at", { ascending: true });
+    const [profilesRes, itemsRes, employeesRes, branchesRes] = await Promise.all([
+      profileIds.length > 0
+        ? supabase.from("profiles").select(FULFILLMENT_PROFILE_COLUMNS).in("id", profileIds)
+        : Promise.resolve({ data: [] as any[] }),
+      jobIds.length > 0
+        ? fetchAllRows((from, to) =>
+            supabase
+              .from("fulfillment_job_items")
+              .select(FULFILLMENT_ITEM_COLUMNS)
+              .in("job_id", jobIds)
+              .order("created_at", { ascending: true })
+              .range(from, to)
+          )
+        : Promise.resolve({ data: [] as any[], error: null }),
+      profileIds.length > 0
+        ? supabase
+            .from("employees")
+            .select("id, avatar_url, card_design_url, card_design_notes")
+            .in("owner_id", profileIds)
+        : Promise.resolve({ data: [] as any[] }),
+      profileIds.length > 0
+        ? supabase
+            .from("branches")
+            .select("id, logo_url, card_design_url, card_design_notes")
+            .in("owner_id", profileIds)
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
 
-      for (const item of itemsData || []) {
-        const emp = item.employee_id ? employeeMap.get(item.employee_id) : null;
-        const br = item.branch_id ? branchMap.get(item.branch_id) : null;
-        const list = itemsByJob.get(item.job_id) || [];
-        list.push({
-          id: item.id,
-          jobId: item.job_id,
-          profileId: item.profile_id,
-          targetType: item.target_type,
-          employeeId: item.employee_id,
-          branchId: item.branch_id,
-          displayName: item.display_name,
-          designation: item.designation,
-          phone: item.phone,
-          photoUrl: item.photo_url || emp?.avatar_url || br?.logo_url || null,
-          publicCardUrl: item.public_card_url,
-          designMode: item.design_mode,
-          designFileUrl: item.design_file_url || emp?.card_design_url || br?.card_design_url || null,
-          designNotes: item.design_notes || emp?.card_design_notes || br?.card_design_notes || null,
-          isPrinted: Boolean(item.is_printed),
-          createdAt: item.created_at,
-        });
-        itemsByJob.set(item.job_id, list);
-      }
+    const profileMap = new Map<string, any>((profilesRes.data || []).map((p: any) => [p.id, p]));
+    const employeeMap = new Map<string, any>((employeesRes.data || []).map((e: any) => [e.id, e]));
+    const branchMap = new Map<string, any>((branchesRes.data || []).map((b: any) => [b.id, b]));
+    const itemsByJob = new Map<string, any[]>();
+
+    for (const item of itemsRes.data || []) {
+      const emp = item.employee_id ? employeeMap.get(item.employee_id) : null;
+      const br = item.branch_id ? branchMap.get(item.branch_id) : null;
+      const list = itemsByJob.get(item.job_id) || [];
+      list.push({
+        id: item.id,
+        jobId: item.job_id,
+        profileId: item.profile_id,
+        targetType: item.target_type,
+        employeeId: item.employee_id,
+        branchId: item.branch_id,
+        displayName: item.display_name,
+        designation: item.designation,
+        phone: item.phone,
+        photoUrl: item.photo_url || emp?.avatar_url || br?.logo_url || null,
+        publicCardUrl: item.public_card_url,
+        designMode: item.design_mode,
+        designFileUrl: item.design_file_url || emp?.card_design_url || br?.card_design_url || null,
+        designNotes: item.design_notes || emp?.card_design_notes || br?.card_design_notes || null,
+        isPrinted: Boolean(item.is_printed),
+        createdAt: item.created_at,
+      });
+      itemsByJob.set(item.job_id, list);
     }
 
     const jobs = (jobsData || []).map((j: any) => {

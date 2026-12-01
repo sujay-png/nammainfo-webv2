@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { Loader2, Shield } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { AdminHeader } from "@/admin/widgets/admin-header/ui/AdminHeader";
@@ -11,25 +12,36 @@ import {
   type AdminViewFilter,
 } from "@/admin/widgets/kpi-metrics/ui/KpiMetricsGrid";
 import { CompaniesTable } from "@/admin/widgets/companies-table/ui/CompaniesTable";
-import { UpcomingRenewalsTable } from "@/admin/widgets/upcoming-renewals/ui/UpcomingRenewalsTable";
-import { ExpiredCardsTable } from "@/admin/widgets/expired-cards/ui/ExpiredCardsTable";
-import { FreeTrialsTable } from "@/admin/widgets/free-trials/ui/FreeTrialsTable";
 import { CompanyFiltersBar } from "@/admin/features/company-filters/ui/CompanyFiltersBar";
-import { CompanyDetailModal } from "@/admin/widgets/company-detail-modal/ui/CompanyDetailModal";
 import { DeleteCompanyModal } from "@/admin/features/delete-company/ui/DeleteCompanyModal";
-import { AdminOrdersView } from "@/admin/views/AdminOrdersView";
-import { DesignerDashboardView } from "@/admin/views/DesignerDashboardView";
-import { StaffAccountsView } from "@/admin/widgets/staff-accounts/ui/StaffAccountsView";
-import { AdminCampaignsView } from "@/admin/views/AdminCampaignsView";
-import { AffiliateRequestsView } from "@/admin/views/AffiliateRequestsView";
-import { fetchAdminCompanies } from "@/admin/entities/company/api/company-api";
-import { fetchAdminOrders } from "@/admin/entities/order/api/order-api";
+import { AdminApiError, fetchAdminCompanies } from "@/admin/entities/company/api/company-api";
+import { fetchAdminOrderCounts } from "@/admin/entities/order/api/order-api";
+import { fetchAffiliateCounts } from "@/admin/entities/affiliate/api/affiliate-api";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
+import { prefetchAdminTab, preloadAllAdminTabsWhenIdle } from "@/admin/shared/lib/admin-tab-prefetch";
+import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
 import type {
   Company,
   AdminStats,
   CompanyFilters,
 } from "@/admin/entities/company/model/types";
+
+// Everything not on the default overview screen is split into its own chunk
+// and only downloaded when that tab / view / modal is first shown.
+const TabLoading = () => (
+  <div className="flex flex-1 items-center justify-center p-10">
+    <Loader2 size={20} className="animate-spin text-[var(--muted-foreground)]" />
+  </div>
+);
+const AdminOrdersView = dynamic(() => import("@/admin/views/AdminOrdersView").then((m) => m.AdminOrdersView), { loading: TabLoading });
+const DesignerDashboardView = dynamic(() => import("@/admin/views/DesignerDashboardView").then((m) => m.DesignerDashboardView), { loading: TabLoading });
+const StaffAccountsView = dynamic(() => import("@/admin/widgets/staff-accounts/ui/StaffAccountsView").then((m) => m.StaffAccountsView), { loading: TabLoading });
+const AdminCampaignsView = dynamic(() => import("@/admin/views/AdminCampaignsView").then((m) => m.AdminCampaignsView), { loading: TabLoading });
+const AffiliateRequestsView = dynamic(() => import("@/admin/views/AffiliateRequestsView").then((m) => m.AffiliateRequestsView), { loading: TabLoading });
+const UpcomingRenewalsTable = dynamic(() => import("@/admin/widgets/upcoming-renewals/ui/UpcomingRenewalsTable").then((m) => m.UpcomingRenewalsTable), { loading: TabLoading });
+const ExpiredCardsTable = dynamic(() => import("@/admin/widgets/expired-cards/ui/ExpiredCardsTable").then((m) => m.ExpiredCardsTable), { loading: TabLoading });
+const FreeTrialsTable = dynamic(() => import("@/admin/widgets/free-trials/ui/FreeTrialsTable").then((m) => m.FreeTrialsTable), { loading: TabLoading });
+const CompanyDetailModal = dynamic(() => import("@/admin/widgets/company-detail-modal/ui/CompanyDetailModal").then((m) => m.CompanyDetailModal), { ssr: false });
 
 const VIEWED_STORAGE_KEY = "nammainfo_admin_viewed_companies";
 // Highlight new accounts created in the last 5 days until viewed
@@ -39,6 +51,13 @@ export const AdminDashboardView: React.FC = () => {
   const router = useRouter();
   const [authLoading, setAuthLoading] = useState(true);
   const [currentTab, setCurrentTab] = useState<string>("overview");
+  // Tabs stay mounted (hidden) after their first visit, so switching back is instant
+  // and keeps scroll, filters and open panels instead of remounting and refetching.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<string>>(() => new Set(["overview"]));
+  const goToTab = useCallback((tab: string) => {
+    setVisitedTabs((prev) => (prev.has(tab) ? prev : new Set(prev).add(tab)));
+    setCurrentTab(tab);
+  }, []);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [stats, setStats] = useState<AdminStats>({
     totalCompanies: 0,
@@ -68,6 +87,7 @@ export const AdminDashboardView: React.FC = () => {
     tab: "all",
     sortBy: "recent",
   });
+  const deferredSearch = useDeferredValue(filters.search);
 
   // Modal states
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
@@ -187,32 +207,48 @@ export const AdminDashboardView: React.FC = () => {
         prev ? loadedCompanies.find((c) => c.id === prev.id) || prev : null
       );
     } catch (err: any) {
+      // Not signed in: go to login. 403 (signed in, not staff) is shown by the auth check.
+      if (err instanceof AdminApiError && err.status === 401) {
+        router.replace(getLoginUrl());
+        return;
+      }
       console.error("Failed to load admin companies:", err);
     } finally {
       if (!options?.silent) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [router, getLoginUrl]);
 
+  // Start loading data right away, in parallel with the client-side role
+  // check above. The API routes check staff access themselves, so nothing
+  // leaks; the page still waits for the role check before showing anything.
   useEffect(() => {
-    if (!authLoading && !unauthorizedEmail) {
-      loadData();
-      fetchAdminOrders()
-        .then((res) => {
-          setPendingOrdersCount(res.stats?.underReviewCount || 0);
-        })
-        .catch((e) => console.warn("Failed to load initial orders count:", e));
-      fetch("/api/admin/affiliate-requests", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.counts?.pending !== undefined) {
-            setPendingAffiliateCount(d.counts.pending);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [authLoading, unauthorizedEmail, loadData]);
+    loadData();
+    fetchAdminOrderCounts()
+      .then((stats) => {
+        setPendingOrdersCount(stats?.underReviewCount || 0);
+      })
+      .catch((e) => console.warn("Failed to load initial orders count:", e));
+    fetchAffiliateCounts()
+      .then((counts) => {
+        if (counts?.pending !== undefined) {
+          setPendingAffiliateCount(counts.pending);
+        }
+      })
+      .catch(() => {});
+  }, [loadData]);
+
+  // Back on the overview: refresh quietly (reuses data younger than the cache TTL).
+  useTabReactivate(currentTab === "overview", () => {
+    loadData({ silent: true });
+  });
+
+  // Once the dashboard is up, download the other tabs' code in the background.
+  useEffect(() => {
+    if (authLoading || userRole !== "admin") return;
+    return preloadAllAdminTabsWhenIdle();
+  }, [authLoading, userRole]);
 
   // Sign out handler
   const handleSignOut = async () => {
@@ -224,8 +260,8 @@ export const AdminDashboardView: React.FC = () => {
   // Client-side filtering & sorting (All, Free Trial, Pro, Expired)
   const filteredCompanies = useMemo(() => {
     const matched = companies.filter((c) => {
-      if (filters.search.trim()) {
-        const query = filters.search.toLowerCase();
+      if (deferredSearch.trim()) {
+        const query = deferredSearch.toLowerCase();
         const matchesName = c.businessName?.toLowerCase().includes(query);
         const matchesOwner = c.ownerName?.toLowerCase().includes(query);
         const matchesEmail = c.email?.toLowerCase().includes(query);
@@ -277,7 +313,7 @@ export const AdminDashboardView: React.FC = () => {
       }
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  }, [companies, filters]);
+  }, [companies, deferredSearch, filters.tab, filters.sortBy]);
 
   // Optimistic in-place update for zero latency & no full-page reloads
   const handleUpdateCompanyLocally = useCallback(
@@ -394,42 +430,54 @@ export const AdminDashboardView: React.FC = () => {
       {/* Isolated Admin Sidebar (Fixed, non-scrolling) */}
       <AdminSidebar
         currentTab={currentTab}
-        onTabChange={setCurrentTab}
+        onTabChange={goToTab}
+        onTabIntent={prefetchAdminTab}
         onSignOut={handleSignOut}
         ordersPendingCount={pendingOrdersCount}
         affiliatePendingCount={pendingAffiliateCount}
       />
 
-      {/* Main Admin Content Area */}
-      {currentTab === "orders" ? (
-        <AdminOrdersView
-          onOrderCountUpdate={setPendingOrdersCount}
-        />
-      ) : currentTab === "campaigns" ? (
-        <div className="flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll">
-          <AdminCampaignsView />
+      {/* Main Admin Content Area. Each tab mounts on first visit and then stays
+          mounted; inactive tabs are hidden with display:none. */}
+      {visitedTabs.has("orders") && (
+        <div className={currentTab === "orders" ? "contents" : "hidden"}>
+          <AdminOrdersView
+            onOrderCountUpdate={setPendingOrdersCount}
+            isActive={currentTab === "orders"}
+          />
         </div>
-      ) : currentTab === "affiliate_requests" ? (
-        <div className="flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll">
-          <AffiliateRequestsView onPendingCountChange={setPendingAffiliateCount} />
+      )}
+      {visitedTabs.has("campaigns") && (
+        <div className={currentTab === "campaigns" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <AdminCampaignsView isActive={currentTab === "campaigns"} />
         </div>
-      ) : currentTab === "staff" ? (
-        <div className="flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll">
-          <StaffAccountsView />
+      )}
+      {visitedTabs.has("affiliate_requests") && (
+        <div className={currentTab === "affiliate_requests" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <AffiliateRequestsView
+            onPendingCountChange={setPendingAffiliateCount}
+            isActive={currentTab === "affiliate_requests"}
+          />
         </div>
-      ) : (
-        <div className="flex flex-1 flex-col h-screen overflow-y-scroll min-w-0">
+      )}
+      {visitedTabs.has("staff") && (
+        <div className={currentTab === "staff" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <StaffAccountsView isActive={currentTab === "staff"} />
+        </div>
+      )}
+      {/* Overview (always mounted) */}
+      <div className={currentTab === "overview" ? "flex flex-1 flex-col h-screen overflow-y-scroll min-w-0" : "hidden"}>
           <AdminHeader
             onRefresh={loadData}
             loading={loading}
             totalCompaniesCount={stats.totalCompanies}
             onSelectNotification={(n) => {
               if (n.entity_type === "affiliate_request") {
-                setCurrentTab("affiliate_requests");
+                goToTab("affiliate_requests");
                 return;
               }
               if (n.entity_type === "withdrawal") {
-                setCurrentTab("campaigns");
+                goToTab("campaigns");
                 return;
               }
               if (n.profile_id) {
@@ -440,7 +488,7 @@ export const AdminDashboardView: React.FC = () => {
                 }
               }
               if (n.entity_type === "order") {
-                setCurrentTab("orders");
+                goToTab("orders");
               }
             }}
           />
@@ -557,9 +605,9 @@ export const AdminDashboardView: React.FC = () => {
             )}
           </main>
         </div>
-      )}
 
-      {/* Drill-down Modal */}
+      {/* Drill-down Modal (chunk loads the first time a company is opened) */}
+      {(isDetailOpen || selectedCompany) && (
       <CompanyDetailModal
         isOpen={isDetailOpen}
         onClose={() => {
@@ -571,6 +619,7 @@ export const AdminDashboardView: React.FC = () => {
         onUpdateCompany={handleUpdateCompanyLocally}
         userRole={userRole}
       />
+      )}
 
       {/* Delete Confirmation Modal */}
       <DeleteCompanyModal

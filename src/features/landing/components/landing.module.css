@@ -19,7 +19,7 @@
 
   background: var(--lp-bg);
   color: var(--lp-ink);
-  font-family: Geist, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   overflow-x: clip;
   transition: background-color 0.3s ease;
 }
@@ -62,15 +62,15 @@
 }
 
 .display {
-  font-family: "Bricolage Grotesque", Geist, ui-sans-serif, sans-serif;
+  font-family: var(--font-lp-display), var(--font-body), ui-sans-serif, sans-serif;
   font-optical-sizing: auto;
   letter-spacing: -0.045em;
 }
 .hand {
-  font-family: Caveat, "Bradley Hand", "Segoe Print", cursive;
+  font-family: var(--font-lp-hand), "Bradley Hand", "Segoe Print", cursive;
 }
 .kannada {
-  font-family: "Noto Sans Kannada", "Tunga", "Kedage", sans-serif;
+  font-family: var(--font-lp-kannada), "Tunga", "Kedage", sans-serif;
   font-weight: 800;
   font-size: clamp(14rem, 44vw, 46rem);
   color: transparent;

@@ -68,6 +68,69 @@ export async function createStaffNotification(
   }
 }
 
+/**
+ * Batch-inserts notifications into `staff_notifications` using a single pre-read
+ * of existing `dedupe_key` values and a single multi-row `.insert([...])`.
+ */
+export async function createStaffNotificationBatch(
+  admin: SupabaseClient,
+  inputs: StaffNotificationInput[]
+): Promise<number> {
+  if (!inputs.length) return 0;
+  try {
+    const seenKeys = new Set<string>();
+    const dedupedInputs: StaffNotificationInput[] = [];
+    for (const item of inputs) {
+      if (item.dedupeKey) {
+        if (seenKeys.has(item.dedupeKey)) continue;
+        seenKeys.add(item.dedupeKey);
+      }
+      dedupedInputs.push(item);
+    }
+
+    const candidateKeys = Array.from(seenKeys);
+    const existingKeys = new Set<string>();
+    if (candidateKeys.length > 0) {
+      const { data: existingRows } = await admin
+        .from("staff_notifications")
+        .select("dedupe_key")
+        .in("dedupe_key", candidateKeys);
+      for (const r of existingRows || []) {
+        if ((r as any).dedupe_key) existingKeys.add((r as any).dedupe_key);
+      }
+    }
+
+    const toInsert = dedupedInputs
+      .filter((item) => !item.dedupeKey || !existingKeys.has(item.dedupeKey))
+      .map((item) => ({
+        recipient_role: item.recipientRole,
+        recipient_user_id: item.recipientUserId ?? null,
+        event_type: item.eventType,
+        severity: item.severity ?? "info",
+        title: item.title,
+        message: item.message,
+        entity_type: item.entityType ?? null,
+        entity_id: item.entityId ?? null,
+        profile_id: item.profileId ?? null,
+        dedupe_key: item.dedupeKey ?? null,
+      }));
+
+    if (toInsert.length === 0) return 0;
+    // Skip rows another sweep inserted meanwhile instead of failing the whole batch.
+    const { error: insertError } = await admin
+      .from("staff_notifications")
+      .upsert(toInsert, { onConflict: "dedupe_key", ignoreDuplicates: true });
+    if (insertError) {
+      console.warn("[Fulfillment] Batch notification insert failed:", insertError.message);
+      return 0;
+    }
+    return toInsert.length;
+  } catch (err) {
+    console.warn("[Fulfillment] Batch notification insert skipped:", err);
+    return 0;
+  }
+}
+
 export async function resolveActorName(
   admin: SupabaseClient,
   userId: string,
@@ -716,16 +779,33 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
   const tomorrowEnd = new Date(now.getTime() + 2 * 86_400_000);
 
   try {
-    // 0. New organic customer signups in last 24 hours
-    const { data: recentSignups } = await admin
-      .from("profiles")
-      .select("id, business_name, owner_name, email, role, is_admin, subscription_plan, created_at")
-      .gte("created_at", oneDayAgo.toISOString());
+    const batch: StaffNotificationInput[] = [];
 
+    // Fetch all 3 independent alert sources in parallel
+    const [{ data: recentSignups }, { data: expiringProfiles }, { data: dueFollowups }] =
+      await Promise.all([
+        admin
+          .from("profiles")
+          .select("id, business_name, owner_name, email, role, is_admin, subscription_plan, created_at")
+          .gte("created_at", oneDayAgo.toISOString()),
+        admin
+          .from("profiles")
+          .select("id, business_name, owner_name, subscription_plan, membership_expires_at, referred_by")
+          .in("subscription_plan", ["pro", "trial"])
+          .gte("membership_expires_at", now.toISOString())
+          .lte("membership_expires_at", threeDaysAhead.toISOString()),
+        admin
+          .from("crm_followups")
+          .select("id, profile_id, assigned_role, assigned_user_id, followup_type, due_at, notes")
+          .eq("status", "pending")
+          .lte("due_at", tomorrowEnd.toISOString()),
+      ]);
+
+    // 0. New organic customer signups in last 24 hours
     for (const s of recentSignups || []) {
       if (s.is_admin || s.role === "admin" || s.role === "designer") continue;
       const bizName = s.business_name || s.owner_name || s.email || "New Account";
-      await createStaffNotification(admin, {
+      batch.push({
         recipientRole: "admin",
         eventType: "new_signup",
         severity: "info",
@@ -737,14 +817,8 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
         dedupeKey: `new_signup_admin_${s.id}`,
       });
     }
-    // 1. Accounts expiring within 3 days
-    const { data: expiringProfiles } = await admin
-      .from("profiles")
-      .select("id, business_name, owner_name, subscription_plan, membership_expires_at, referred_by")
-      .in("subscription_plan", ["pro", "trial"])
-      .gte("membership_expires_at", now.toISOString())
-      .lte("membership_expires_at", threeDaysAhead.toISOString());
 
+    // 1. Accounts expiring within 3 days
     for (const p of expiringProfiles || []) {
       const expDateStr = String(p.membership_expires_at).slice(0, 10);
       const daysLeft = Math.max(
@@ -754,7 +828,7 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
       const bizName = p.business_name || p.owner_name || "Customer";
       const planLabel = p.subscription_plan === "trial" ? "Free Trial" : "Pro Plan";
 
-      await createStaffNotification(admin, {
+      batch.push({
         recipientRole: "admin",
         eventType: "expiry_within_3_days",
         severity: "urgent",
@@ -768,7 +842,7 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
       expiryAlertsCreated++;
 
       if (p.referred_by) {
-        await createStaffNotification(admin, {
+        batch.push({
           recipientRole: "partner",
           recipientUserId: p.referred_by,
           eventType: "expiry_within_3_days",
@@ -784,12 +858,6 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
     }
 
     // 2. Follow-ups due today or tomorrow
-    const { data: dueFollowups } = await admin
-      .from("crm_followups")
-      .select("id, profile_id, assigned_role, assigned_user_id, followup_type, due_at, notes")
-      .eq("status", "pending")
-      .lte("due_at", tomorrowEnd.toISOString());
-
     if (dueFollowups && dueFollowups.length > 0) {
       const profIds = Array.from(new Set(dueFollowups.map((f: any) => f.profile_id)));
       const { data: profs } = await admin
@@ -808,7 +876,7 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
         const whenLabel =
           dueDay === tomorrowStr ? "Tomorrow" : dueDay === todayStr ? "Today" : "Overdue";
 
-        await createStaffNotification(admin, {
+        batch.push({
           recipientRole: "admin",
           eventType: "followup_due",
           severity: whenLabel === "Overdue" || whenLabel === "Today" ? "urgent" : "action_required",
@@ -821,7 +889,7 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
         });
 
         if (f.assigned_role === "partner" && f.assigned_user_id) {
-          await createStaffNotification(admin, {
+          batch.push({
             recipientRole: "partner",
             recipientUserId: f.assigned_user_id,
             eventType: "followup_due",
@@ -837,6 +905,8 @@ export async function runScheduledAlertSweep(admin: SupabaseClient): Promise<{
         followupAlertsCreated++;
       }
     }
+
+    await createStaffNotificationBatch(admin, batch);
   } catch (err) {
     console.warn("[Fulfillment] runScheduledAlertSweep warning:", err);
   }

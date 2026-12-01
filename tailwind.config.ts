@@ -25,13 +25,13 @@ const config: Config = {
       },
       fontFamily: {
         headline: [
-          "'Space Grotesk'",
+          "var(--font-headline)",
           "ui-sans-serif",
           "system-ui",
           "sans-serif",
         ],
         body: [
-          "'Geist'",
+          "var(--font-body)",
           "ui-sans-serif",
           "system-ui",
           "-apple-system",
@@ -43,7 +43,7 @@ const config: Config = {
           "sans-serif",
         ],
         mono: [
-          "'JetBrains Mono'",
+          "var(--font-mono)",
           "ui-monospace",
           "SFMono-Regular",
           "Menlo",
@@ -52,7 +52,7 @@ const config: Config = {
           "monospace",
         ],
         sans: [
-          "'Geist'",
+          "var(--font-body)",
           "ui-sans-serif",
           "system-ui",
           "-apple-system",

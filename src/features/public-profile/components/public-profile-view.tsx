@@ -1,7 +1,7 @@
 "use client";
 
-import { useScrollLock } from "@/lib/scroll-lock";
 import { useState, useMemo, useEffect } from "react";
+import dynamic from "next/dynamic";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 import Link from "next/link";
 import Image from "next/image";
@@ -21,7 +21,6 @@ import {
   Star,
   ExternalLink,
   ChevronRight,
-  ChevronLeft,
   ChevronDown,
   UserPlus,
   Eye,
@@ -44,7 +43,6 @@ import {
   FileText,
   BookUser,
   Navigation,
-  X,
   Quote,
   Building2,
   Contact,
@@ -58,6 +56,23 @@ import { PublicCustomButtons, PublicCustomLinks } from "@/features/custom-links/
 import { cleanCustomButtons, cleanCustomLinks } from "@/features/custom-links/types";
 import type { Branch, BranchSummary } from "@/features/branches/types";
 import { branchPath, profilePath } from "@/features/branches/lib/paths";
+
+const GalleryLightbox = dynamic(
+  () => import("@/features/public-profile/components/gallery-lightbox"),
+  { ssr: false }
+);
+const QrLightbox = dynamic(
+  () => import("@/features/public-profile/components/qr-lightbox"),
+  { ssr: false }
+);
+const ServiceDetailModal = dynamic(
+  () => import("@/features/public-profile/components/service-detail-modal"),
+  { ssr: false }
+);
+const ReviewCopiedSheet = dynamic(
+  () => import("@/features/public-profile/components/review-copied-sheet"),
+  { ssr: false }
+);
 
 /**
  * Ensure a URL string has a protocol prefix, so it opens as an absolute URL
@@ -1437,109 +1452,18 @@ export default function PublicProfileView({
 
       {/* ===== LIGHTBOX — QR Code ===== */}
       {qrLightbox && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4"
-          onClick={() => setQrLightbox(null)}
-        >
-          <button
-            onClick={() => setQrLightbox(null)}
-            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white backdrop-blur transition hover:bg-white/20"
-          >
-            <X size={20} />
-          </button>
-          <div
-            className="rounded-2xl bg-[#fff] p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img
-              src={qrLightbox}
-              alt="Payment QR Code"
-              className="h-72 w-72 object-contain sm:h-80 sm:w-80"
-            />
-            <p className="mt-2 text-center text-xs text-gray-500">Scan to pay</p>
-          </div>
-        </div>
+        <QrLightbox src={qrLightbox} onClose={() => setQrLightbox(null)} />
       )}
 
       {/* ===== SERVICE DETAIL POPUP ===== */}
       {servicePopup && (
-        <div
-          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 sm:items-center"
-          onClick={() => setServicePopup(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-t-3xl bg-[var(--card)] p-5 pb-8 shadow-xl sm:rounded-3xl sm:pb-5"
-            style={themeVars as React.CSSProperties}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {servicePopup.image_url && (
-              <div className="relative mb-4 aspect-[4/3] w-full overflow-hidden rounded-2xl bg-[var(--accent)]">
-                <Image src={servicePopup.image_url} alt={servicePopup.name} fill sizes="(max-width: 512px) 100vw, 512px" className="object-cover" />
-              </div>
-            )}
-            <div className="mb-4 flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                {!servicePopup.image_url && (
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent)] text-2xl">
-                    {servicePopup.emoji || "⚡"}
-                  </div>
-                )}
-                <div>
-                  <h3 className="font-headline text-lg font-bold text-[var(--foreground)]">
-                    {servicePopup.name}
-                  </h3>
-                  {servicePopup.category && (
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-                      {servicePopup.category}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <button
-                onClick={() => setServicePopup(null)}
-                className="rounded-full p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--accent)]"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {servicePopup.description && (
-              <p className="mb-3 text-sm leading-relaxed text-[var(--muted-foreground)]">
-                {servicePopup.description}
-              </p>
-            )}
-
-            {servicePopup.price && (
-              <div className="mb-4 inline-block rounded-lg bg-[var(--accent)] px-3 py-1.5">
-                <span className="font-mono text-sm font-semibold text-[var(--foreground)]">
-                  {servicePopup.price}
-                </span>
-              </div>
-            )}
-
-            {whatsAppNumber ? (
-              <a
-                href={`https://wa.me/${whatsAppNumber}?text=${encodeURIComponent(
-                  `Hi, I'm interested in your service: ${servicePopup.name}. Could you please share more details?`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--foreground)] py-3.5 text-sm font-semibold text-[var(--background)] transition hover:opacity-90"
-              >
-                <MessageCircle size={18} />
-                Enquire on WhatsApp
-              </a>
-            ) : profile.phone ? (
-              <a
-                href={`tel:${profile.phone}`}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--foreground)] py-3.5 text-sm font-semibold text-[var(--background)] transition hover:opacity-90"
-              >
-                <Phone size={18} />
-                Call to Enquire
-              </a>
-            ) : null}
-          </div>
-        </div>
+        <ServiceDetailModal
+          item={servicePopup}
+          themeVars={themeVars}
+          whatsAppNumber={whatsAppNumber}
+          phone={profile.phone}
+          onClose={() => setServicePopup(null)}
+        />
       )}
       {/* ===== COPIED TOAST ===== */}
       {copiedReview !== null && (
@@ -1587,123 +1511,6 @@ function legacyCopy(text: string) {
   } catch {}
 }
 
-/**
- * Shown right after a review suggestion is tapped: makes it obvious the
- * text is already copied, and shows how to paste it on Google — people
- * were giving 5 stars and leaving without pasting.
- */
-function ReviewCopiedSheet({
-  text,
-  googleUrl,
-  onCopyAgain,
-  onClose,
-}: {
-  text: string;
-  googleUrl: string | null;
-  onCopyAgain: () => void;
-  onClose: () => void;
-}) {
-  const [copiedAgain, setCopiedAgain] = useState(false);
-
-  useScrollLock();
-
-  const steps = googleUrl
-    ? [
-        "Tap the 5 stars on Google",
-        "Long-press the review box and tap Paste",
-        "Tap Post — done!",
-      ]
-    : ["Open the review page you want to post on", "Long-press the text box and tap Paste", "Post your review"];
-
-  return (
-    <div
-      className="fixed inset-0 z-[85] flex items-end justify-center bg-black/55 backdrop-blur-[2px] sm:items-center"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="review-copied-title"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md animate-slide-up rounded-t-[28px] bg-[var(--background)] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:rounded-[28px] sm:pb-6"
-      >
-        <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-[var(--border)] sm:hidden" />
-
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
-            <Check size={22} strokeWidth={3} />
-          </span>
-          <div>
-            <h2 id="review-copied-title" className="font-headline text-lg font-semibold tracking-tight text-[var(--foreground)]">
-              Review copied!
-            </h2>
-            <p className="text-xs text-[var(--muted-foreground)]">
-              It&apos;s on your clipboard — just paste it{googleUrl ? " on Google" : ""}.
-            </p>
-          </div>
-        </div>
-
-        {/* What was copied */}
-        <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3">
-          <div className="mb-1 flex gap-0.5">
-            {[1, 2, 3, 4, 5].map((s) => (
-              <Star key={s} size={10} className="fill-amber-500 text-amber-500" />
-            ))}
-          </div>
-          <p className="line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-[var(--muted-foreground)]">
-            {text}
-          </p>
-        </div>
-
-        {/* How to paste */}
-        <ol className="mt-4 space-y-2.5">
-          {steps.map((step, i) => (
-            <li key={i} className="flex items-center gap-3 text-sm text-[var(--foreground)]">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--muted)] font-mono text-[11px] font-semibold">
-                {i + 1}
-              </span>
-              {step}
-            </li>
-          ))}
-        </ol>
-
-        {googleUrl ? (
-          <a
-            href={googleUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => setTimeout(onClose, 300)}
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] py-4 text-sm font-semibold text-[var(--primary-foreground)] transition active:scale-[0.99]"
-          >
-            Open Google &amp; paste review
-            <ExternalLink size={16} />
-          </a>
-        ) : (
-          <button
-            type="button"
-            onClick={onClose}
-            className="mt-6 w-full rounded-2xl bg-[var(--primary)] py-4 text-sm font-semibold text-[var(--primary-foreground)] transition active:scale-[0.99]"
-          >
-            Got it
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            onCopyAgain();
-            setCopiedAgain(true);
-            setTimeout(() => setCopiedAgain(false), 1500);
-          }}
-          className="mt-2 flex w-full items-center justify-center gap-1.5 py-3 text-sm font-medium text-[var(--muted-foreground)] transition hover:text-[var(--foreground)]"
-        >
-          {copiedAgain ? <Check size={14} /> : <Copy size={14} />}
-          {copiedAgain ? "Copied again" : "Copy again"}
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /* ================================================================== */
 /* ================================================================== */
@@ -2111,118 +1918,6 @@ function QuickAction({
       <span className="text-[var(--foreground)]">{icon}</span>
       <span className="text-[10px] font-medium text-[var(--muted-foreground)]">{label}</span>
     </a>
-  );
-}
-
-function GalleryLightbox({
-  images,
-  currentIndex,
-  onClose,
-  onChange,
-}: {
-  images: { url: string; caption?: string }[];
-  currentIndex: number;
-  onClose: () => void;
-  onChange: (index: number) => void;
-}) {
-  const [touchStart, setTouchStart] = useState<number | null>(null);
-  const [touchDelta, setTouchDelta] = useState(0);
-
-  const goPrev = () => {
-    if (currentIndex > 0) onChange(currentIndex - 1);
-  };
-  const goNext = () => {
-    if (currentIndex < images.length - 1) onChange(currentIndex + 1);
-  };
-
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "ArrowLeft") goPrev();
-      else if (e.key === "ArrowRight") goNext();
-      else if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex]);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    setTouchStart(e.touches[0].clientX);
-    setTouchDelta(0);
-  };
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (touchStart === null) return;
-    setTouchDelta(e.touches[0].clientX - touchStart);
-  };
-  const handleTouchEnd = () => {
-    if (Math.abs(touchDelta) > 60) {
-      if (touchDelta > 0) goPrev();
-      else goNext();
-    }
-    setTouchStart(null);
-    setTouchDelta(0);
-  };
-
-  const img = images[currentIndex];
-
-  return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/95"
-      onClick={onClose}
-    >
-      {/* Close */}
-      <button
-        onClick={onClose}
-        className="absolute right-4 top-4 z-10 rounded-full bg-white/10 p-2 text-white backdrop-blur transition hover:bg-white/20"
-      >
-        <X size={20} />
-      </button>
-
-      {/* Counter */}
-      <div className="absolute left-4 top-4 z-10 rounded-full bg-white/10 px-3 py-1.5 font-mono text-xs text-white backdrop-blur">
-        {currentIndex + 1} / {images.length}
-      </div>
-
-      {/* Prev arrow */}
-      {currentIndex > 0 && (
-        <button
-          onClick={(e) => { e.stopPropagation(); goPrev(); }}
-          className="absolute left-2 top-1/2 z-10 -translate-y-1/2 rounded-full bg-white/10 p-2 text-white backdrop-blur transition hover:bg-white/20"
-        >
-          <ChevronLeft size={24} />
-        </button>
-      )}
-
-      {/* Next arrow */}
-      {currentIndex < images.length - 1 && (
-        <button
-          onClick={(e) => { e.stopPropagation(); goNext(); }}
-          className="absolute right-2 top-1/2 z-10 -translate-y-1/2 rounded-full bg-white/10 p-2 text-white backdrop-blur transition hover:bg-white/20"
-        >
-          <ChevronRight size={24} />
-        </button>
-      )}
-
-      {/* Image with touch handling */}
-      <div
-        className="flex h-full w-full flex-col items-center justify-center px-12 py-16"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <img
-          src={img.url}
-          alt={img.caption ?? ""}
-          className="max-h-full max-w-full rounded-lg object-contain transition-transform duration-200"
-          style={{ transform: touchDelta !== 0 ? `translateX(${touchDelta}px)` : undefined }}
-          draggable={false}
-        />
-        {img.caption && (
-          <p className="mt-3 text-center text-sm text-white/70">{img.caption}</p>
-        )}
-      </div>
-    </div>
   );
 }
 

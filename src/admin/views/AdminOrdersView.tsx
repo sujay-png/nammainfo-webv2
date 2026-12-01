@@ -1,14 +1,16 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import { RefreshCw, Package } from "lucide-react";
 import { AdminThemeToggle } from "@/admin/shared/ui/AdminThemeToggle";
+import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
 import { OrdersKpiGrid } from "@/admin/widgets/orders-kpi/ui/OrdersKpiGrid";
 import { OrderFiltersBar } from "@/admin/features/order-filters/ui/OrderFiltersBar";
 import { OrdersTable } from "@/admin/widgets/orders-table/ui/OrdersTable";
 import { OrderDetailModal } from "@/admin/widgets/order-detail-modal/ui/OrderDetailModal";
 import {
   fetchAdminOrders,
+  peekAdminOrdersCache,
   updateAdminOrderStatus,
   deleteAdminOrder,
 } from "@/admin/entities/order/api/order-api";
@@ -22,20 +24,26 @@ import type {
 
 interface AdminOrdersViewProps {
   onOrderCountUpdate?: (count: number) => void;
+  isActive?: boolean;
 }
 
 export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
   onOrderCountUpdate,
+  isActive,
 }) => {
-  const [orders, setOrders] = useState<AdminOrder[]>([]);
-  const [stats, setStats] = useState<OrderStats>({
-    totalOrders: 0,
-    underReviewCount: 0,
-    inProductionCount: 0,
-    deliveredCount: 0,
-    totalRevenue: 0,
-  });
-  const [loading, setLoading] = useState(true);
+  // Paint prefetched / previously loaded orders at once; loadOrders refreshes after.
+  const [orders, setOrders] = useState<AdminOrder[]>(() => peekAdminOrdersCache()?.orders || []);
+  const [stats, setStats] = useState<OrderStats>(
+    () =>
+      peekAdminOrdersCache()?.stats || {
+        totalOrders: 0,
+        underReviewCount: 0,
+        inProductionCount: 0,
+        deliveredCount: 0,
+        totalRevenue: 0,
+      }
+  );
+  const [loading, setLoading] = useState(() => !peekAdminOrdersCache());
   const [refreshing, setRefreshing] = useState(false);
 
   // Filters
@@ -43,17 +51,18 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
     search: "",
     tab: "all",
   });
+  const deferredSearch = useDeferredValue(filters.search);
 
   // Modal
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
 
-  const loadOrders = useCallback(async (isRefresh = false) => {
+  const loadOrders = useCallback(async (isRefresh = false, silent = false) => {
     if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+    else if (!silent) setLoading(true);
 
     try {
-      const data = await fetchAdminOrders();
+      const data = await fetchAdminOrders(isRefresh);
       setOrders(data.orders || []);
       setStats(data.stats);
       if (onOrderCountUpdate) {
@@ -68,8 +77,14 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
   }, [onOrderCountUpdate]);
 
   useEffect(() => {
-    loadOrders();
+    // Already showing cached orders: refresh without the loading skeleton.
+    loadOrders(false, Boolean(peekAdminOrdersCache()));
   }, [loadOrders]);
+
+  // Back on this tab: refresh quietly (reuses data younger than 30 s).
+  useTabReactivate(isActive, () => {
+    loadOrders(false, true);
+  });
 
   // Handle direct status change (from Table row quick action or Modal)
   const handleUpdateStatus = async (orderId: string, status: OrderStatus, e?: React.MouseEvent) => {
@@ -119,8 +134,8 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
       }
 
       // 2. Search Filter
-      if (filters.search) {
-        const query = filters.search.toLowerCase().trim();
+      if (deferredSearch) {
+        const query = deferredSearch.toLowerCase().trim();
         const idMatch = order.id.toLowerCase().includes(query);
         const nameMatch = order.businessName.toLowerCase().includes(query);
         const ownerMatch = order.ownerName.toLowerCase().includes(query);
@@ -143,7 +158,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
 
       return true;
     });
-  }, [orders, filters]);
+  }, [orders, deferredSearch, filters.tab]);
 
   return (
     <div className="flex-1 overflow-y-scroll">

@@ -3,6 +3,9 @@ import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
 
+const AFFILIATE_REQUEST_COLUMNS =
+  "id, user_id, applicant_type, employee_id, owner_id, full_name, business_name, email, phone, note, status, rejection_reason, reviewed_at, created_at, updated_at";
+
 export async function GET(request: Request) {
   const auth = await requireAdminAuth(request);
   if (!auth.authorized) {
@@ -11,10 +14,28 @@ export async function GET(request: Request) {
 
   try {
     const supabase = auth.adminSupabase;
+    const url = new URL(request.url);
+    if (url.searchParams.get("countsOnly") === "1") {
+      const [pendingRes, approvedRes, rejectedRes] = await Promise.all([
+        supabase.from("affiliate_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
+        supabase.from("affiliate_requests").select("id", { count: "exact", head: true }).eq("status", "approved"),
+        supabase.from("affiliate_requests").select("id", { count: "exact", head: true }).eq("status", "rejected"),
+      ]);
+      const err = pendingRes.error || approvedRes.error || rejectedRes.error;
+      if (err) {
+        return NextResponse.json({ error: err.message }, { status: 500 });
+      }
+      const pending = pendingRes.count || 0;
+      const approved = approvedRes.count || 0;
+      const rejected = rejectedRes.count || 0;
+      return NextResponse.json({
+        counts: { pending, approved, rejected, total: pending + approved + rejected },
+      });
+    }
 
     const { data: rows, error } = await supabase
       .from("affiliate_requests")
-      .select("*")
+      .select(AFFILIATE_REQUEST_COLUMNS)
       .order("created_at", { ascending: false });
 
     if (error) {

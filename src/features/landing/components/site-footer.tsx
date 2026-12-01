@@ -45,7 +45,7 @@ export default function SiteFooter() {
         <div className="mt-24 flex flex-col gap-4 border-t border-[var(--lp-line)] pt-6 text-[14px] text-[var(--lp-soft)] sm:flex-row sm:items-center sm:justify-between">
           <p>&copy; {new Date().getFullYear()} Namma Info</p>
           <p>
-            <span lang="kn" style={{ fontFamily: "'Noto Sans Kannada', sans-serif", fontWeight: 800 }}>ನಮ್ಮ</span> (namma) means &ldquo;ours&rdquo; in Kannada.
+            <span lang="kn" style={{ fontFamily: "var(--font-lp-kannada), sans-serif", fontWeight: 800 }}>ನಮ್ಮ</span> (namma) means &ldquo;ours&rdquo; in Kannada.
           </p>
         </div>
       </div>

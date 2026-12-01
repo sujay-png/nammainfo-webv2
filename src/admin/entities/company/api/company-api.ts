@@ -8,33 +8,96 @@ import type {
 export interface CompaniesResponse {
   companies: Company[];
   stats: AdminStats;
+  /** True when each company carries its `employees` list (always for designers). */
+  includesEmployees?: boolean;
 }
 
-let companiesCache: { data: CompaniesResponse; timestamp: number } | null = null;
+/** Error from an admin API call, carrying the HTTP status (401/403 = not signed in / not staff). */
+export class AdminApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = "AdminApiError";
+  }
+}
+
+// Two cache entries: the plain list, and the list with team members
+// (`includeEmployees`, used by the designer workspace). A response that
+// already includes team members (the server always sends them to
+// designers) fills both entries, so a designer needs only one request.
+type CompaniesCacheKey = "plain" | "withEmployees";
+const companiesCache = new Map<CompaniesCacheKey, { data: CompaniesResponse; timestamp: number }>();
+const companiesInFlight = new Map<CompaniesCacheKey, Promise<CompaniesResponse>>();
 const COMPANIES_CACHE_TTL_MS = 30_000; // 30 seconds in-memory cache
+// Bumped on invalidation so a request started before it can't refill the cache.
+let companiesCacheGeneration = 0;
 
 export function invalidateCompaniesCache() {
-  companiesCache = null;
+  companiesCache.clear();
+  companiesInFlight.clear();
+  companiesCacheGeneration++;
 }
 
-export async function fetchAdminCompanies(forceRefresh = false): Promise<CompaniesResponse> {
-  if (!forceRefresh && companiesCache && Date.now() - companiesCache.timestamp < COMPANIES_CACHE_TTL_MS) {
-    return companiesCache.data;
-  }
+function requestCompanies(key: CompaniesCacheKey): Promise<CompaniesResponse> {
+  const generation = companiesCacheGeneration;
+  const promise = (async () => {
+    const res = await fetch(
+      key === "withEmployees" ? "/api/admin/companies?include=employees" : "/api/admin/companies",
+      {
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+      }
+    );
 
-  const res = await fetch("/api/admin/companies", {
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new AdminApiError(errorData.error || "Failed to load companies", res.status);
+    }
+
+    const data: CompaniesResponse = await res.json();
+    if (generation === companiesCacheGeneration) {
+      const entry = { data, timestamp: Date.now() };
+      companiesCache.set(key, entry);
+      if (data.includesEmployees) companiesCache.set("withEmployees", entry);
+      if (key === "withEmployees") companiesCache.set("plain", entry);
+    }
+    return data;
+  })().finally(() => {
+    if (companiesInFlight.get(key) === promise) companiesInFlight.delete(key);
   });
+  companiesInFlight.set(key, promise);
+  return promise;
+}
 
-  if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || "Failed to load companies");
+export async function fetchAdminCompanies(
+  forceRefresh = false,
+  options?: { includeEmployees?: boolean }
+): Promise<CompaniesResponse> {
+  const key: CompaniesCacheKey = options?.includeEmployees ? "withEmployees" : "plain";
+
+  if (!forceRefresh) {
+    const cached = companiesCache.get(key);
+    if (cached && Date.now() - cached.timestamp < COMPANIES_CACHE_TTL_MS) {
+      return cached.data;
+    }
   }
 
-  const data: CompaniesResponse = await res.json();
-  companiesCache = { data, timestamp: Date.now() };
-  return data;
+  // Join a request for the same list that is already on its way.
+  const sameInFlight = companiesInFlight.get(key);
+  if (sameInFlight) return sameInFlight;
+
+  // A list with team members also serves a plain request, and a plain
+  // request made by a designer comes back with team members.
+  const otherInFlight = companiesInFlight.get(key === "plain" ? "withEmployees" : "plain");
+  if (otherInFlight) {
+    try {
+      const data = await otherInFlight;
+      if (key === "plain" || data.includesEmployees) return data;
+    } catch {
+      // Fall through to a request of our own.
+    }
+  }
+
+  return requestCompanies(key);
 }
 
 const companyDetailsCache = new Map<string, { data: CompanyWithEmployees; timestamp: number }>();

@@ -1,60 +1,30 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
-import { createAdminClient } from "@/supabase/admin";
+import { waitUntil } from "@vercel/functions";
+import { resolveSessionRole } from "@/admin/shared/lib/admin-auth";
+import type { createAdminClient } from "@/supabase/admin";
 import { runScheduledAlertSweep } from "@/lib/fulfillment/service";
 
 export const dynamic = "force-dynamic";
 
-async function resolveSessionRole() {
-  const cookieStore = cookies();
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        get(name: string) {
-          return cookieStore.get(name)?.value;
-        },
-      },
-    }
-  );
+const SWEEP_THROTTLE_MS = 15 * 60 * 1000;
+let lastSweepAt = 0;
+let sweepPromise: Promise<unknown> | null = null;
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  const admin = createAdminClient();
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("id, is_admin, role, is_partner, is_campaign_manager")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (!profile) return null;
-  const isAdmin = Boolean(profile.is_admin || profile.role === "admin");
-  const isDesigner = !isAdmin && profile.role === "designer";
-  const isPartner = Boolean(
-    !isAdmin &&
-      !isDesigner &&
-      (profile.is_partner ||
-        profile.is_campaign_manager ||
-        profile.role === "partner" ||
-        profile.role === "campaign_manager")
-  );
-
-  if (!isAdmin && !isDesigner && !isPartner) return null;
-
-  return {
-    userId: user.id,
-    role: (isAdmin ? "admin" : isDesigner ? "designer" : "partner") as "admin" | "designer" | "partner",
-    admin,
-  };
+function triggerBackgroundSweep(admin: ReturnType<typeof createAdminClient>) {
+  const now = Date.now();
+  if (sweepPromise || now - lastSweepAt < SWEEP_THROTTLE_MS) return;
+  lastSweepAt = now;
+  sweepPromise = runScheduledAlertSweep(admin)
+    .catch((err) => console.warn("[Staff Notifications] Background sweep warning:", err))
+    .finally(() => {
+      sweepPromise = null;
+    });
+  // Keep the serverless function alive until the sweep finishes (no-op off Vercel).
+  waitUntil(sweepPromise);
 }
 
 export async function GET(request: Request) {
-  const ctx = await resolveSessionRole();
+  const ctx = await resolveSessionRole(request, ["admin", "designer", "partner"]);
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -62,13 +32,16 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const sweep = url.searchParams.get("sweep") === "1";
+    // Start throttled sweep asynchronously without blocking the notifications response
     if (sweep && (ctx.role === "admin" || ctx.role === "partner")) {
-      await runScheduledAlertSweep(ctx.admin);
+      triggerBackgroundSweep(ctx.admin);
     }
 
     let query = ctx.admin
       .from("staff_notifications")
-      .select("*")
+      .select(
+        "id, recipient_role, event_type, severity, title, message, entity_type, entity_id, profile_id, is_read, created_at"
+      )
       .eq("recipient_role", ctx.role)
       .order("created_at", { ascending: false })
       .limit(200);
@@ -94,7 +67,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const ctx = await resolveSessionRole();
+  const ctx = await resolveSessionRole(request, ["admin", "designer", "partner"]);
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
 
@@ -12,12 +13,39 @@ export async function GET(request: Request) {
   try {
     const supabase = auth.adminSupabase;
 
-    // 1. Fetch all campaign managers
-    const { data: managers, error: mgrError } = await supabase
-      .from("profiles")
-      .select("id, business_name, owner_name, email, phone, created_at, status, is_campaign_manager, role")
-      .or("is_campaign_manager.eq.true,role.eq.campaign_manager")
-      .order("created_at", { ascending: false });
+    // Fetch managers, coupons, referrals (paged) and withdrawals (paged) in parallel
+    const [
+      { data: managers, error: mgrError },
+      { data: coupons },
+      { data: allReferrals },
+      { data: allWithdrawals },
+    ] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("id, business_name, owner_name, email, phone, created_at, status, is_campaign_manager, role")
+        .or("is_campaign_manager.eq.true,role.eq.campaign_manager")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("campaign_coupons")
+        .select("campaign_manager_id, code, discount_amount, reward_amount")
+        .order("discount_amount", { ascending: true }),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("referrals")
+          .select("id, campaign_manager_id, referred_user_id, status, amount_pending, amount_converted, amount_transferred, created_at")
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("campaign_withdrawals")
+          .select("id, campaign_manager_id, amount, payout_method, account_details, status, notes, created_at, transferred_at")
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
+    ]);
 
     if (mgrError) {
       console.error("[Admin Campaigns] Error fetching managers:", mgrError);
@@ -25,42 +53,24 @@ export async function GET(request: Request) {
     }
 
     const managerList = managers || [];
-    const managerIds = managerList.map((m) => m.id);
-
-    // 2. Fetch all coupons
-    const { data: coupons } = await supabase
-      .from("campaign_coupons")
-      .select("campaign_manager_id, code, discount_amount, reward_amount")
-      .order("discount_amount", { ascending: true });
 
     const couponMap = new Map<string, string[]>();
-    (coupons || []).forEach((c) => {
+    (coupons || []).forEach((c: any) => {
       const list = couponMap.get(c.campaign_manager_id) || [];
       list.push(c.code);
       couponMap.set(c.campaign_manager_id, list);
     });
 
-    // 3. Fetch all referrals
-    const { data: allReferrals } = await supabase
-      .from("referrals")
-      .select("id, campaign_manager_id, referred_user_id, status, amount_pending, amount_converted, amount_transferred, created_at");
-
     const referralsByManager = new Map<string, any[]>();
-    (allReferrals || []).forEach((r) => {
+    (allReferrals || []).forEach((r: any) => {
       const list = referralsByManager.get(r.campaign_manager_id) || [];
       list.push(r);
       referralsByManager.set(r.campaign_manager_id, list);
     });
 
-    // 4. Fetch all withdrawals
-    const { data: allWithdrawals } = await supabase
-      .from("campaign_withdrawals")
-      .select("*")
-      .order("created_at", { ascending: false });
-
     const withdrawalsByManager = new Map<string, any[]>();
     const pendingWithdrawalByManager = new Map<string, any>();
-    (allWithdrawals || []).forEach((w) => {
+    (allWithdrawals || []).forEach((w: any) => {
       const list = withdrawalsByManager.get(w.campaign_manager_id) || [];
       list.push(w);
       withdrawalsByManager.set(w.campaign_manager_id, list);

@@ -37,11 +37,12 @@ import { AffiliateProgramSettings } from "@/features/affiliate/components/Affili
 import RenewalModal from "@/components/RenewalModal";
 import BuyPrimaryCardsModal from "@/components/BuyPrimaryCardsModal";
 import { getMembership } from "@/lib/membership";
+import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 
 function OwnerSettingsPage() {
   const router = useRouter();
   const { preference, setPreference, colorTheme, setColorTheme } = useTheme();
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { user: ctxUser, profile, setProfile, loading: profileLoading } = useCurrentProfile();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
@@ -56,20 +57,23 @@ function OwnerSettingsPage() {
     let activeChannel: any = null;
     let isMounted = true;
 
-    async function loadData(showLoading = false) {
-      if (showLoading) setLoading(true);
+    async function loadData(showLoading = false, forceProfileRefetch = false) {
+      if (showLoading && !profile) setLoading(true);
       const supabase = createClient();
-      const user = await getCurrentUser();
+      const user = ctxUser || (await getCurrentUser());
       if (!user || !isMounted) return;
 
+      const needProfile = forceProfileRefetch || !profile;
       const [profRes, empRes, branchCount] = await Promise.all([
-        supabase.from("profiles").select("*").eq("id", user.id).single(),
+        needProfile
+          ? supabase.from("profiles").select("*").eq("id", user.id).single()
+          : Promise.resolve({ data: profile }),
         supabase.from("employees").select("id", { count: "exact", head: true }).eq("owner_id", user.id).eq("is_active", true),
         countBranches(supabase, user.id),
       ]);
 
       if (!isMounted) return;
-      if (profRes.data) setProfile(profRes.data as unknown as Profile);
+      if (needProfile && profRes.data) setProfile(profRes.data as unknown as Profile);
       // Team members + branches: all of them renew with the primary card.
       setTeamCount((empRes.count || 0) + branchCount);
       if (isMounted) setLoading(false);
@@ -95,11 +99,12 @@ function OwnerSettingsPage() {
       }
     }
 
-    loadData(true);
+    if (profileLoading) return; // wait for the shared profile so it is not fetched twice
+    loadData(true, false);
 
     const onVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
-        loadData(false);
+        loadData(false, true);
       }
     };
     window.addEventListener("focus", onVisibilityOrFocus);
@@ -114,8 +119,8 @@ function OwnerSettingsPage() {
         supabase.removeChannel(activeChannel);
       }
     };
-
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileLoading, ctxUser?.id]);
 
   async function handleThemeSelect(slug: string) {
     setSaving(true);

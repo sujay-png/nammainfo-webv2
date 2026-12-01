@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   UserCheck,
   CheckCircle2,
@@ -18,34 +18,27 @@ import {
 import { Modal } from "@/admin/shared/ui/Modal";
 import { Button } from "@/admin/shared/ui/Button";
 import { formatDate } from "@/admin/shared/lib/formatters";
+import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
 import { StaffNotificationsBell } from "@/admin/widgets/notifications/ui/StaffNotificationsBell";
-
-interface AffiliateRequestItem {
-  id: string;
-  userId: string;
-  applicantType: "owner" | "employee";
-  employeeId: string | null;
-  ownerId: string | null;
-  fullName: string;
-  businessName: string | null;
-  designation: string | null;
-  email: string;
-  phone: string | null;
-  note: string | null;
-  status: "pending" | "approved" | "rejected";
-  rejectionReason: string | null;
-  reviewedAt: string | null;
-  createdAt: string;
-  subscriptionPlan: string;
-  publicSlug: string | null;
-}
+import {
+  decideAffiliateRequest,
+  fetchAffiliateRequests,
+  peekAffiliateRequestsCache,
+  type AffiliateRequestItem,
+} from "@/admin/entities/affiliate/api/affiliate-api";
 
 export const AffiliateRequestsView: React.FC<{
   onPendingCountChange?: (count: number) => void;
-}> = ({ onPendingCountChange }) => {
-  const [requests, setRequests] = useState<AffiliateRequestItem[]>([]);
-  const [counts, setCounts] = useState({ pending: 0, approved: 0, rejected: 0, total: 0 });
-  const [loading, setLoading] = useState(true);
+  isActive?: boolean;
+}> = ({ onPendingCountChange, isActive }) => {
+  // Paint prefetched / previously loaded requests at once; loadRequests refreshes after.
+  const [requests, setRequests] = useState<AffiliateRequestItem[]>(
+    () => peekAffiliateRequestsCache()?.requests || []
+  );
+  const [counts, setCounts] = useState(
+    () => peekAffiliateRequestsCache()?.counts || { pending: 0, approved: 0, rejected: 0, total: 0 }
+  );
+  const [loading, setLoading] = useState(() => !peekAffiliateRequestsCache());
   const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "approved" | "rejected">("pending");
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -59,19 +52,14 @@ export const AffiliateRequestsView: React.FC<{
   const [rejectionReason, setRejectionReason] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState(false);
 
-  const loadRequests = useCallback(async () => {
-    setLoading(true);
+  const loadRequests = useCallback(async (forceRefresh = false, silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/affiliate-requests", { cache: "no-store" });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Failed to load affiliate requests");
-      }
-      setRequests(json.requests || []);
-      const nextCounts = json.counts || { pending: 0, approved: 0, rejected: 0, total: 0 };
-      setCounts(nextCounts);
-      onPendingCountChange?.(nextCounts.pending || 0);
+      const data = await fetchAffiliateRequests(forceRefresh);
+      setRequests(data.requests);
+      setCounts(data.counts);
+      onPendingCountChange?.(data.counts.pending || 0);
     } catch (err: any) {
       setError(err?.message || "Failed to load affiliate requests");
     } finally {
@@ -80,11 +68,19 @@ export const AffiliateRequestsView: React.FC<{
   }, [onPendingCountChange]);
 
   useEffect(() => {
-    loadRequests();
+    // Already showing cached requests: refresh without the loading state.
+    loadRequests(false, Boolean(peekAffiliateRequestsCache()));
   }, [loadRequests]);
 
+  // Back on this tab: refresh quietly (reuses data younger than 30 s).
+  useTabReactivate(isActive, () => {
+    loadRequests(false, true);
+  });
+
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return requests.filter((r) => {
       if (filterStatus !== "all" && r.status !== filterStatus) return false;
       if (!q) return true;
@@ -95,33 +91,22 @@ export const AffiliateRequestsView: React.FC<{
         (r.phone || "").toLowerCase().includes(q)
       );
     });
-  }, [requests, filterStatus, search]);
+  }, [requests, filterStatus, deferredSearch]);
 
   async function executeConfirmedDecision() {
     if (!confirmTarget) return;
     setSubmittingDecision(true);
     setError(null);
     try {
-      const res = await fetch(
-        `/api/admin/affiliate-requests/${confirmTarget.request.id}/decision`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: confirmTarget.action,
-            rejectionReason:
-              confirmTarget.action === "reject" ? rejectionReason.trim() : undefined,
-          }),
-        }
+      const json = await decideAffiliateRequest(
+        confirmTarget.request.id,
+        confirmTarget.action,
+        rejectionReason.trim()
       );
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Failed to process affiliate decision");
-      }
       setBannerMsg(json.message || "Decision saved.");
       setConfirmTarget(null);
       setRejectionReason("");
-      await loadRequests();
+      await loadRequests(true);
     } catch (err: any) {
       setError(err?.message || "Failed to process affiliate decision");
     } finally {
@@ -147,7 +132,7 @@ export const AffiliateRequestsView: React.FC<{
           <Button
             variant="secondary"
             size="sm"
-            onClick={loadRequests}
+            onClick={() => loadRequests(true)}
             isLoading={loading}
           >
             {!loading && <RefreshCw size={13} />}

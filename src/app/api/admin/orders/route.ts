@@ -3,8 +3,12 @@ import { requireAdminAuth, requireStaffAuth } from "@/admin/shared/lib/admin-aut
 import type { OrderStatus, OrderType, DesignMode, AdminOrder, OrderStats } from "@/admin/entities/order/model/types";
 import { legacyOrderStatusToStage, stageToLegacyOrderStatus } from "@/lib/fulfillment/state-machine";
 import { transitionFulfillmentJobStage } from "@/lib/fulfillment/service";
+import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
 export const dynamic = "force-dynamic";
+
+const ORDER_COLUMNS =
+  "id, profile_id, order_type, card_quantity, unit_price, total_amount, status, design_url, design_mode, shipping_address, razorpay_order_id, razorpay_payment_id, created_at, updated_at";
 
 function deriveDynamicOrderStatus(rawStatus: string, cardProcess?: any): OrderStatus {
   if (rawStatus === "cancelled") return "cancelled";
@@ -40,11 +44,14 @@ export async function GET(request: Request) {
   try {
     const supabase = auth.adminSupabase;
 
-    // 1. Fetch all orders ordered by creation date
-    const { data: ordersData, error: ordersError } = await supabase
-      .from("orders")
-      .select("*")
-      .order("created_at", { ascending: false });
+    // 1. Fetch all orders ordered by creation date (paged past Supabase 1,000-row cap)
+    const { data: ordersData, error: ordersError } = await fetchAllRows((from, to) =>
+      supabase
+        .from("orders")
+        .select(ORDER_COLUMNS)
+        .order("created_at", { ascending: false })
+        .range(from, to)
+    );
 
     if (ordersError) {
       console.error("[Admin API] Error fetching orders:", ordersError);
@@ -53,38 +60,36 @@ export async function GET(request: Request) {
 
     const rawOrders = ordersData || [];
 
-    // 2. Fetch associated profiles for business & customer details (including dynamic card_process)
+    // 2. Fetch associated profiles + fulfillment_jobs in parallel
     const profileIds = Array.from(new Set(rawOrders.map((o: any) => o.profile_id).filter(Boolean)));
+    const orderIds = rawOrders.map((o: any) => o.id).filter(Boolean);
     const profileMap = new Map<string, any>();
+    const jobByOrderId = new Map<string, any>();
 
-    if (profileIds.length > 0) {
-      const { data: profiles, error: profilesError } = await supabase
-        .from("profiles")
-        .select("id, business_name, owner_name, email, phone, avatar_url, logo_url, username, slug, card_process")
-        .in("id", profileIds);
+    const [profilesRes, jobsRes] = await Promise.all([
+      profileIds.length > 0
+        ? supabase
+            .from("profiles")
+            .select("id, business_name, owner_name, email, phone, avatar_url, logo_url, username, slug, card_process")
+            .in("id", profileIds)
+        : Promise.resolve({ data: [], error: null }),
+      orderIds.length > 0
+        ? Promise.resolve(
+            supabase
+              .from("fulfillment_jobs")
+              .select("id, order_id, stage")
+              .in("order_id", orderIds)
+          ).catch(() => ({ data: [] as any[], error: null }))
+        : Promise.resolve({ data: [], error: null }),
+    ]);
 
-      if (!profilesError && profiles) {
-        for (const p of profiles) {
-          profileMap.set(p.id, p);
-        }
+    if (!profilesRes.error && profilesRes.data) {
+      for (const p of profilesRes.data) {
+        profileMap.set(p.id, p);
       }
     }
-
-    // 2b. Fetch canonical fulfillment_jobs keyed by order_id so each batch keeps its own status
-    const jobByOrderId = new Map<string, any>();
-    try {
-      const orderIds = rawOrders.map((o: any) => o.id);
-      if (orderIds.length > 0) {
-        const { data: jobsData } = await supabase
-          .from("fulfillment_jobs")
-          .select("id, order_id, stage")
-          .in("order_id", orderIds);
-        for (const j of jobsData || []) {
-          if (j.order_id) jobByOrderId.set(j.order_id, j);
-        }
-      }
-    } catch {
-      // ignore if fulfillment_jobs not yet migrated
+    for (const j of (jobsRes as any)?.data || []) {
+      if (j.order_id) jobByOrderId.set(j.order_id, j);
     }
 
     // 3. Transform to clean AdminOrder model with per-order fulfillment status
@@ -129,6 +134,9 @@ export async function GET(request: Request) {
       };
     });
 
+    const url = new URL(request.url);
+    const countsOnly = url.searchParams.get("countsOnly") === "1";
+
     // 4. Calculate KPI statistics
     let underReviewCount = 0;
     let cardDesignedCount = 0;
@@ -160,6 +168,10 @@ export async function GET(request: Request) {
       deliveredCount,
       totalRevenue,
     };
+
+    if (countsOnly) {
+      return NextResponse.json({ stats });
+    }
 
     return NextResponse.json({ orders, stats });
   } catch (err: any) {
