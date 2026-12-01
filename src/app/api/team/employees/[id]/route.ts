@@ -52,26 +52,24 @@ export async function DELETE(
       return NextResponse.json({ error: "Team member not found" }, { status: 404 });
     }
 
-    // 1. Delete linked Auth user login if one exists so they cannot keep signing in
-    if (emp.user_id) {
-      const { error: delAuthErr } = await admin.auth.admin.deleteUser(emp.user_id);
-      if (delAuthErr && !/not found/i.test(delAuthErr.message)) {
-        return NextResponse.json(
-          { error: `Could not remove employee login: ${delAuthErr.message}` },
-          { status: 500 }
-        );
-      }
-    }
+    // 1. Detach child rows (contacts, card photos tickets, print jobs, partner
+    //    requests). The foreign keys do this too (ON DELETE SET NULL); doing it
+    //    first gives a clear error if something refuses. contacts_guard allows
+    //    it since migration 20261201_team_contacts_fixes.sql.
+    const detach = await Promise.all(
+      ["contacts", "card_upload_tickets", "fulfillment_job_items", "affiliate_requests"].map(async (table) => {
+        const { error } = await admin.from(table).update({ employee_id: null } as never).eq("employee_id", employeeId);
+        // A table that doesn't exist in this database is fine.
+        if (error && !/does not exist|schema cache|PGRST205|42P01/i.test(`${error.code} ${error.message}`)) {
+          return `${table}: ${error.message}`;
+        }
+        return null;
+      })
+    );
+    const detachErrors = detach.filter(Boolean);
+    if (detachErrors.length) console.warn("[Team Delete API] detach:", detachErrors);
 
-    // 2. Detach any optional child references defensively in case older DBs lack ON DELETE SET NULL
-    await Promise.all([
-      admin.from("contacts").update({ employee_id: null }).eq("employee_id", employeeId),
-      admin.from("card_upload_tickets").update({ employee_id: null }).eq("employee_id", employeeId),
-      admin.from("fulfillment_job_items").update({ employee_id: null }).eq("employee_id", employeeId),
-      admin.from("affiliate_requests").update({ employee_id: null }).eq("employee_id", employeeId),
-    ].map((p) => Promise.resolve(p).catch(() => null)));
-
-    // 3. Delete the employee row and verify it was removed
+    // 2. Delete the employee row and verify it was removed
     const { data: deletedRows, error: delErr } = await admin
       .from("employees")
       .delete()
@@ -80,8 +78,13 @@ export async function DELETE(
       .select("id");
 
     if (delErr) {
+      const blocked = /can.t be changed|foreign key/i.test(delErr.message);
       return NextResponse.json(
-        { error: `Failed to delete team member: ${delErr.message}` },
+        {
+          error: blocked
+            ? "This member has contacts that couldn't be moved. Please run the latest database update (20261201_team_contacts_fixes.sql) and try again."
+            : `Failed to delete team member: ${delErr.message}`,
+        },
         { status: 500 }
       );
     }
@@ -91,6 +94,15 @@ export async function DELETE(
         { error: "Team member could not be deleted from database" },
         { status: 500 }
       );
+    }
+
+    // 3. Remove their login last, so a failed delete never leaves a member
+    //    without a login. Their contacts stay with the business.
+    if (emp.user_id) {
+      const { error: delAuthErr } = await admin.auth.admin.deleteUser(emp.user_id);
+      if (delAuthErr && !/not found/i.test(delAuthErr.message)) {
+        console.error("[Team Delete API] login not removed:", delAuthErr.message);
+      }
     }
 
     return NextResponse.json({ deleted: true, id: employeeId });

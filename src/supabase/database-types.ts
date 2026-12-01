@@ -81,6 +81,8 @@ export interface Profile {
   custom_buttons?: import("@/features/custom-links/types").CustomButton[];
   /** Owner's WhatsApp greeting messages 2-5 (migration 20261123). See features/whatsapp-greet/types.ts */
   greeting_templates?: import("@/features/whatsapp-greet/types").GreetingTemplate[];
+  /** Contact label groups, e.g. "BBB events" (migration 20261201). */
+  contact_label_groups?: import("@/features/contacts/lib/labels").LabelGroup[];
   theme: string;
   is_admin?: boolean;
   role?: "user" | "admin" | "designer" | "campaign_manager" | null;

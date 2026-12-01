@@ -100,7 +100,7 @@ supabase/migrations/        SQL migrations, run by hand in the Supabase SQL Edit
 | `whatsapp-greet` | "Greet <name> on WhatsApp" in Contacts: 1 built-in + 4 owner-written messages with profile links | `types.ts`, `lib/messages.ts`, `components/greet-sheet.tsx` |
 | `branches` | One profile, many locations: branch editor, public branch pages, link helpers | `types.ts`, `lib/apply-branch.ts`, `lib/paths.ts`, `services/public-pages.service.tsx`, `services/branches.service.ts`, `components/branches-page.tsx`, `components/branch-editor.tsx` |
 | `employee-dashboard` | What a staff login sees | `components/employee-home.tsx`, `employee-profile.tsx`, `employee-settings.tsx` |
-| `home` | Owner's Home screen: stats, plan status, profile completion | `components/home-dashboard.tsx` |
+| `home` | Owner's Home screen: stats (card taps, contacts with "+N this week", team, saved cards), plan status, profile completion | `components/home-dashboard.tsx` |
 | `scanner` | Scan a card by camera, NFC, screenshot or typed link | `components/card-scanner.tsx` |
 | `install-app` | Add-to-home-screen popup and service worker registration | `components/add-to-home-screen-popup.tsx` |
 | `settings` | Settings screen | `components/settings-page.tsx` |
@@ -272,7 +272,7 @@ The browser talks to Supabase directly with the public anon key. So **the databa
 | `employees` | Team members of a business; `user_id` + `login_enabled` for staff logins; `is_premium`, expiry; `branch_id` (NULL = main office) | Anyone reads (public team pages). Owner manages, **except billing fields and paid-slot limit** (trigger). Staff can only change their own photos |
 | `branches` | A business's other locations: `slug`, `name` and **override** columns (NULL = use the main profile) | Anyone reads active ones; owner reads all of theirs and manages them (each uses a card slot, via `branches_guard`). Staff read; admins all |
 | `connections` | Saved cards: `user_id` saved `connected_user_id` | Own rows. Writes via `save_card()` / `unsave_card()` |
-| `contacts` | Visitors who shared their details; card photo paths; category, note; `branch_id` (set automatically) | Owner sees all; staff see their own card's. Writes via `submit_contact()` / `submit_branch_contact()`; owners edit name, phone, email, category, note |
+| `contacts` | Visitors who shared their details; card photo paths; category (shown as "label"), note; `branch_id` (set automatically) | Owner sees all; staff see their own card's. Writes via `submit_contact()` / `submit_branch_contact()`; edits via `update_contact_fields()` (owner, or the staff member whose card it was) |
 | `card_upload_tickets` | One-time upload permissions for card photos | Server only (no policies) |
 | `reviews` | In-app reviews (rating + comment) | Public insert via `/api/reviews`; public read |
 | `posts` | Feed posts (early feature) | Owner |
@@ -291,6 +291,9 @@ Storage buckets: `avatars` (profile, logo, cover, gallery, team photos; public) 
 | `submit_contact(...)` | Records a visitor's details (dedupes by phone/email, normalises Indian numbers, rate-limits, checks card-photo tickets) |
 | `submit_branch_contact(p_branch_id, ...)` | Same, from a branch page: checks the branch, puts its id in a transaction-local setting, calls `submit_contact()`. The `contacts_set_branch` trigger stores it |
 | `my_employee_record()`, `update_my_employee_photo(...)`, `team_saved_cards()` | Staff dashboard reads and photo updates |
+| `update_contact_fields(p_contact_id, p_patch)` | Saves a contact's note, label, name, phone or email for the owner or the staff member whose card it was (tidies values like `contacts_guard`; numbers formatted like `submit_contact()`). Returns the row |
+| `rename_contact_label(p_old, p_new)` | Renames a label on every contact the caller manages; empty `p_new` = back to "New". Returns how many changed |
+| `update_contact_card_photo(...)` | Sets a contact's card photo paths (called by `/api/contacts/[id]/photos` with the service role) |
 | `is_admin()`, `is_staff()`, `is_designer()` | Role checks used inside policies |
 
 ### Guard triggers (from `20261030_security_lockdown.sql`)
@@ -335,6 +338,7 @@ The same pattern guards `employees` (billing fields; adding a member needs a fre
 | `20261030_security_lockdown.sql` | Guard triggers, `profile_admin_notes`, unique payment ids, `primary_card_count` |
 | `20261104_testimonials_clients_phone.sql` | `profiles.testimonials` and `profiles.clients` (jsonb arrays with size checks); `handle_new_user()` copies the sign-up phone into `profiles.phone` |
 | `20261123_custom_links_and_greetings.sql` | `profiles.custom_links` (max 3), `profiles.custom_buttons` (max 10), `profiles.greeting_templates` (max 4), jsonb arrays with size checks |
+| `20261201_team_contacts_fixes.sql` | `contacts_guard` allows detaching a contact from a deleted member (fixes "can't delete team member") and trusts the service role; `employees_protect_billing` trusts the service role; `update_contact_fields()`, `rename_contact_label()`; `profiles.contact_label_groups` (max 30, 16 KB) |
 | `20261120_branch_card_slots.sql` | Branches use card slots like team members: `secondary_cards_used()` (employees + branches), new `employees_protect_billing()` and `branches_guard()` |
 | `20261112_branches.sql` | `branches` table + RLS + `branches_guard`; `employees.branch_id` + `employees_branch_guard`; unique `(owner_id, slug)` for employees (skipped with a notice if duplicates exist); `contacts.branch_id` + `contacts_set_branch`; `submit_branch_contact()` |
 
@@ -530,7 +534,23 @@ where owner_id = p_owner_id
 - There is no upload policy at all. Uploads only work through the server's one-time links.
 - Photos are shown through signed URLs that expire after one hour.
 - `submit_contact()` normalises numbers ("+91 98450 12345" and "098450 12345" both become `9845012345`), merges repeat visitors by phone or email, and caps new contacts at 60 per business per 10 minutes.
-- The `contacts_guard` trigger lets the owner fix the name, number and email, but not who the contact belongs to or its photo paths.
+- The `contacts_guard` trigger lets the owner fix the name, number and email, but not who the contact belongs to or its photo paths. The one allowed change of `employee_id` is to `NULL`: deleting a team member sets it to `NULL` (`ON DELETE SET NULL`), so their contacts move to the owner's own list. Before `20261201` the guard refused that and deleting any member with contacts failed.
+
+### Contacts screen (`saved-cards-and-contacts.tsx`)
+
+| Piece | File | Job |
+| --- | --- | --- |
+| Screen | `src/features/saved-cards/components/saved-cards-and-contacts.tsx` | Saved cards + Contacts tabs, contact sheet, card-photo sheet |
+| Filters | `src/features/saved-cards/components/filter-bar.tsx` | `FilterButton` ("People: Everyone ▾"), `PickerSheet` (list with counts), `ClearFilters` |
+| Labels | `src/features/contacts/lib/labels.ts` | `LabelGroup`, built-in labels, `tidyLabel()`, `matchesLabelFilter()` (value `All`, a label, or `group:<id>`), `groupLabels()` |
+| Label manager | `src/features/saved-cards/components/label-manager.tsx` | Rename/delete labels, edit groups (owner only; staff read-only) |
+| Note autosave | `src/features/saved-cards/hooks/use-note-autosave.ts` | Debounced save (900 ms), save on blur / close / unmount / `pagehide` / `visibilitychange`, one save at a time, status for the UI |
+| Card photos API | `src/app/api/contacts/[id]/photos/route.ts` | Owner or the member whose card it was; JPEG/WebP only, ≤ 500 KB; deletes the replaced photo |
+
+- **Owners see team contacts by default.** The People filter starts at `all` (it used to start at "me", which hid contacts from team members' cards). The team list includes members without a login.
+- **Saving a contact** goes through `update_contact_fields()`. If the function is missing (`PGRST202`, migration not run) it falls back to a direct update, which works for owners only. A failed save shows "Couldn't save. Tap to retry" on the note and a banner on the list; `updateContact()` returns `false`.
+- **Label groups** live in `profiles.contact_label_groups` of the business owner (jsonb `[{id, name, labels[]}]`). Staff read the owner's row. Renaming a label also renames it inside groups.
+- **Card photos from the contact sheet:** two hidden inputs per side, one with `capture="environment"` (camera) and one without (gallery/files). `compressCardPhoto()` makes a ~150 KB WebP (JPEG on old Safari) before the POST, so phone photos never hit the bucket's 500 KB / JPEG+WebP limits.
 
 ## Testimonials and clients
 
@@ -736,7 +756,7 @@ The `[employee]` route checks branches first, then employees. The `[member]` rou
 
 ### Contacts from a branch
 
-A visitor on a branch page is saved with `submit_branch_contact()`. It sets `nammainfo.branch_id` with `set_config(..., true)` (transaction-local) and calls the existing `submit_contact()`, so the dedupe, rate limits and photo-ticket checks aren't duplicated. The `contacts_set_branch` BEFORE INSERT trigger reads it, or takes the branch of the employee whose card it was. If the migration hasn't run, the popup falls back to `submit_contact()`. The Contacts screen has branch chips and shows the branch on each row.
+A visitor on a branch page is saved with `submit_branch_contact()`. It sets `nammainfo.branch_id` with `set_config(..., true)` (transaction-local) and calls the existing `submit_contact()`, so the dedupe, rate limits and photo-ticket checks aren't duplicated. The `contacts_set_branch` BEFORE INSERT trigger reads it, or takes the branch of the employee whose card it was. If the migration hasn't run, the popup falls back to `submit_contact()`. The Contacts screen has a Branch filter and shows the branch on each row.
 
 ### Rules in the database
 
@@ -784,7 +804,11 @@ export function getCardUnitPrice(totalCards: number): number {
 }
 ```
 
-The Team page checks for a free slot before adding someone, and so does the database. The `employees_protect_billing` trigger (security lockdown migration) refuses an insert from a customer when the owner isn't on a paid plan or has used all slots (team members **plus branches**, since `20261120`; `branches_guard` applies the same check to new branches; trial accounts are not limited). It also copies the owner's expiry onto the new member, and stops customers from editing billing fields (`is_premium`, dates, `status`) on existing members. The Team page turns that database error into a friendly "No available team card slots" message.
+The Team page checks for a free slot before adding someone, and so does the database. The `employees_protect_billing` trigger (security lockdown migration) refuses an insert from a customer when the owner isn't on a paid plan or has used all slots (team members **plus branches**, since `20261120`; `branches_guard` applies the same check to new branches; trial accounts are not limited). It also copies the owner's expiry onto the new member, and stops customers from editing billing fields (`is_premium`, dates, `status`) on existing members. The Team page turns that database error into a friendly "No free card slots" message. Since `20261201` the trigger lets the service role through (payments, admin console), so server code that inserts members must check slots itself.
+
+Every Team-page write reports failures: `teamError()` turns database errors into plain messages (slots, taken link, permission, network), and updates use `.select("id")` so an update that changed 0 rows (RLS) counts as a failure instead of looking saved.
+
+**Deleting a member** (`DELETE /api/team/employees/[id]`, service role): checks the caller owns the member, detaches child rows (`contacts`, `card_upload_tickets`, `fulfillment_job_items`, `affiliate_requests`; missing tables are skipped), deletes the row, and only then deletes their login, so a failed delete never leaves a member without a login.
 
 ### Employee logins
 

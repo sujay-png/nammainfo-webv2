@@ -1,26 +1,42 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertCircle,
   Bookmark,
+  Check,
   ChevronRight,
   IdCard,
+  ImageUp,
   Mail,
   MessageCircle,
   Pencil,
   Phone,
   Plus,
   Search,
+  Settings2,
   Trash2,
   UserRound,
   UserPlus,
   MoreVertical,
-  Upload,
   Loader2,
   Camera,
   HeartHandshake,
 } from "lucide-react";
+import { compressCardPhoto } from "@/features/contacts/lib/compress-card-photo";
+import {
+  BUILT_IN_LABELS,
+  cleanLabelGroups,
+  groupLabels,
+  labelFilterName,
+  matchesLabelFilter,
+  tidyLabel,
+  type LabelGroup,
+} from "@/features/contacts/lib/labels";
+import { ClearFilters, FilterButton, PickerSheet, type PickerSection } from "./filter-bar";
+import LabelManager from "./label-manager";
+import { useNoteAutosave, type NoteSaveStatus } from "../hooks/use-note-autosave";
 import { createClient } from "@/supabase/client";
 import { useAccount } from "@/hooks/use-account";
 import { flushPendingSaves, readSavedCache, writeSavedCache, type SavedCardSummary } from "@/features/saved-cards/services/saved-cards.service";
@@ -38,10 +54,11 @@ import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 /*  Saved: two tabs                                                     */
 /*   - Saved cards: Namma Info cards you (or your team) tapped           */
 /*   - Contacts: people who shared their name + number on your cards     */
-/*  Owners also get a "who" filter: Everyone / Me / each team member.    */
+/*  Owners also get a "People" filter: Everyone (default) / Me / each    */
+/*  team member, so contacts from team cards show up for the owner too.  */
 /* ------------------------------------------------------------------ */
 
-const DEFAULT_CATEGORIES = ["New", "Customer", "Lead", "Supplier", "Partner", "Personal"];
+const DEFAULT_CATEGORIES = BUILT_IN_LABELS;
 const PROFILE_FIELDS = "id, owner_name, business_name, job_title, logo_url, avatar_url, username, slug";
 
 type SavedItem = SavedCardSummary & { saved_by: string | null }; // null = me
@@ -55,15 +72,21 @@ function waLink(phone: string) {
 function SavedInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const { loading: accountLoading, userId, role } = useAccount();
+  const { loading: accountLoading, userId, role, employee } = useAccount();
   const isOwner = role === "owner";
+  const businessId = isOwner ? userId : employee?.owner_id ?? null;
 
   type SortOption = "recent" | "az" | "za";
 
   const [tab, setTab] = useState<"cards" | "contacts">(params.get("tab") === "contacts" ? "contacts" : "cards");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("recent");
-  const [who, setWho] = useState<string>(params.get("who") || "me"); // me (default) | all | <employee id>
+  // all (default, so the owner sees contacts from team cards too) | me | <employee id>
+  const [who, setWho] = useState<string>(params.get("who") || "all");
+  const [picker, setPicker] = useState<"people" | "label" | "branch" | null>(null);
+  const [labelGroups, setLabelGroups] = useState<LabelGroup[]>([]);
+  const [managingLabels, setManagingLabels] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>("all"); // all | main | <branch id>
@@ -104,7 +127,9 @@ function SavedInner() {
       ]);
       const mineRows = (mine ?? []) as { connected_user_id: string; created_at: string; category?: string | null }[];
       const teamRows = ((teamRes.data ?? []) as { employee_id: string; employee_name: string; connected_user_id: string; saved_at: string; category?: string | null }[]) ?? [];
-      const members = ((membersRes.data ?? []) as { id: string; name: string; user_id: string | null }[]).filter((m) => m.user_id);
+      // Every team member, with or without a login: contacts come in through
+      // their cards either way.
+      const members = (membersRes.data ?? []) as { id: string; name: string; user_id: string | null }[];
       if (!cancelled) setTeam(members.map((m) => ({ id: m.id, name: m.name })));
 
       const ids = Array.from(new Set([...mineRows.map((r) => r.connected_user_id), ...teamRows.map((r) => r.connected_user_id)]));
@@ -135,6 +160,20 @@ function SavedInner() {
     if (accountLoading || !userId || !isOwner) return;
     listMyBranches(userId).then((r) => r.ok && setBranches(r.data));
   }, [accountLoading, userId, isOwner]);
+
+  /* ---------- label groups (the business owner's; team members read them) ---------- */
+  useEffect(() => {
+    if (accountLoading || !businessId) return;
+    createClient()
+      .from("profiles")
+      .select("contact_label_groups")
+      .eq("id", businessId)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        // Before migration 20261201 the column doesn't exist: just no groups.
+        if (!error) setLabelGroups(cleanLabelGroups((data as { contact_label_groups?: unknown } | null)?.contact_label_groups));
+      });
+  }, [accountLoading, businessId]);
 
   /* ---------- load contacts (RLS returns only what this person may see) ---------- */
   useEffect(() => {
@@ -204,7 +243,7 @@ function SavedInner() {
 
   const visibleContacts = useMemo(() => {
     let list = whoContacts.filter((c) => {
-      if (category !== "All" && c.category !== category) return false;
+      if (!matchesLabelFilter(c.category, category, labelGroups)) return false;
       if (!q) return true;
       return [c.name, c.phone, c.email, c.category, c.note].some((v) => v?.toLowerCase().includes(q));
     });
@@ -220,7 +259,7 @@ function SavedInner() {
     }
 
     return list;
-  }, [whoContacts, category, q, sortBy]);
+  }, [whoContacts, category, q, sortBy, labelGroups]);
 
   async function updateSavedCardCategory(cardId: string, cat: string) {
     const formatted = cat.trim() || null;
@@ -241,32 +280,96 @@ function SavedInner() {
     }
   }
 
+  /**
+   * Saves a change to a contact. The screen updates straight away; returns
+   * false if the database refused it, so the caller can say so.
+   */
   async function updateContact(
     id: string,
     patch: Partial<Pick<ContactRow, "category" | "note" | "name" | "phone" | "email" | "card_front_path" | "card_back_path">>
-  ) {
+  ): Promise<boolean> {
     const apply = (p: Partial<ContactRow>) => {
       setContacts((prev) => prev.map((c) => (c.id === id ? { ...c, ...p } : c)));
       setOpenContact((c) => (c && c.id === id ? { ...c, ...p } : c));
     };
     apply(patch);
 
-    const dbPatch: Record<string, any> = {};
+    const dbPatch: Record<string, string | null> = {};
     if (patch.name !== undefined) dbPatch.name = patch.name;
     if (patch.phone !== undefined) dbPatch.phone = patch.phone;
     if (patch.email !== undefined) dbPatch.email = patch.email;
     if (patch.category !== undefined) dbPatch.category = patch.category;
     if (patch.note !== undefined) dbPatch.note = patch.note;
+    if (Object.keys(dbPatch).length === 0) return true;
+    setSaveError(null);
 
-    if (Object.keys(dbPatch).length > 0) {
-      const { data } = await createClient()
-        .from("contacts")
-        .update(dbPatch as never)
-        .eq("id", id)
-        .select("name, phone, email")
-        .maybeSingle();
-      if (data) apply(data as Partial<ContactRow>); // server tidies the number format
+    const supabase = createClient();
+    // update_contact_fields (migration 20261201) works for the owner and for
+    // the team member whose card it was.
+    const rpc = await supabase.rpc("update_contact_fields", { p_contact_id: id, p_patch: dbPatch } as never);
+    if (!rpc.error) {
+      const row = rpc.data as Partial<ContactRow> | null;
+      if (row) apply({ name: row.name, phone: row.phone, email: row.email }); // server tidies the number format
+      return true;
     }
+    const missing = rpc.error.code === "PGRST202" || /update_contact_fields/i.test(rpc.error.message ?? "");
+    if (!missing) {
+      console.error("[contacts] save failed", rpc.error);
+      setSaveError("Couldn't save a change to a contact. Check your internet and try again.");
+      return false;
+    }
+    // Database not updated yet: save directly (works for the owner).
+    const { data, error } = await supabase
+      .from("contacts")
+      .update(dbPatch as never)
+      .eq("id", id)
+      .select("name, phone, email")
+      .maybeSingle();
+    if (error || !data) {
+      console.error("[contacts] save failed", error);
+      setSaveError("Couldn't save a change to a contact. Check your internet and try again.");
+      return false;
+    }
+    apply(data as Partial<ContactRow>);
+    return true;
+  }
+
+  /** Rename a label on every contact ("" = delete it; contacts go back to New). */
+  async function renameLabel(oldLabel: string, newLabel: string): Promise<string | null> {
+    const { error } = await createClient().rpc("rename_contact_label", { p_old: oldLabel, p_new: newLabel } as never);
+    if (error) {
+      if (error.code === "PGRST202" || /rename_contact_label/i.test(error.message ?? "")) {
+        return "Labels can't be renamed until the latest database update (20261201) is run.";
+      }
+      return "Couldn't change the label. Please try again.";
+    }
+    const next = newLabel || "New";
+    setContacts((prev) => prev.map((c) => (c.category === oldLabel ? { ...c, category: next } : c)));
+    if (category === oldLabel) setCategory(newLabel ? next : "All");
+    // Keep groups pointing at the new name.
+    const renamedGroups = labelGroups.map((g) => ({
+      ...g,
+      labels: Array.from(new Set(g.labels.flatMap((l) => (l === oldLabel ? (newLabel ? [next] : []) : [l])))),
+    }));
+    if (JSON.stringify(renamedGroups) !== JSON.stringify(labelGroups)) await saveLabelGroups(renamedGroups);
+    return null;
+  }
+
+  async function saveLabelGroups(groups: LabelGroup[]): Promise<string | null> {
+    if (!isOwner || !userId) return "Only the business owner can change label groups.";
+    const { error } = await createClient()
+      .from("profiles")
+      .update({ contact_label_groups: groups } as never)
+      .eq("id", userId);
+    if (error) {
+      console.error("[contacts] label groups", error);
+      return /contact_label_groups/i.test(error.message ?? "")
+        ? "Label groups need the latest database update (20261201)."
+        : "Couldn't save the groups. Please try again.";
+    }
+    setLabelGroups(groups);
+    if (category.startsWith("group:") && !groups.some((g) => `group:${g.id}` === category)) setCategory("All");
+    return null;
   }
   async function deleteContact(id: string) {
     const gone = contacts.find((c) => c.id === id);
@@ -280,6 +383,92 @@ function SavedInner() {
   const showBranches = isOwner && tab === "contacts" && branches.length > 0;
   const branchName = (id: string | null | undefined) => (id ? branches.find((b) => b.id === id)?.name ?? null : null);
   const myCardCount = cards.filter((c) => !c.saved_by).length;
+
+  /* ---------- filter buttons: People · Label · Branch ---------- */
+  const allLabels = useMemo(
+    () => Array.from(new Set([...DEFAULT_CATEGORIES, ...contacts.map((c) => c.category)])),
+    [contacts]
+  );
+  const labelCounts = useMemo(() => {
+    const m: Record<string, number> = {};
+    contacts.forEach((c) => (m[c.category] = (m[c.category] ?? 0) + 1));
+    return m;
+  }, [contacts]);
+
+  const whoLabel = (w: string) =>
+    w === "all" ? "Everyone" : w === "me" ? (tab === "cards" ? "Saved by me" : "My card") : teamName(w);
+  const peopleSections: PickerSection[] = (() => {
+    const inTab = (w: string) =>
+      tab === "cards"
+        ? cards.filter((c) => (w === "all" ? true : w === "me" ? !c.saved_by : c.saved_by === w)).length
+        : contacts.filter((c) => (w === "all" ? true : w === "me" ? !c.employee_id : c.employee_id === w)).length;
+    return [
+      {
+        options: [
+          { value: "all", label: "Everyone", hint: "You and your whole team", count: inTab("all") },
+          { value: "me", label: whoLabel("me"), count: inTab("me") },
+        ],
+      },
+      {
+        title: "Team",
+        options: team.map((t) => ({ value: t.id, label: t.name, count: inTab(t.id), lead: <Avatar name={t.name} size={24} /> })),
+      },
+    ];
+  })();
+
+  const labelSections: PickerSection[] =
+    tab === "cards"
+      ? [
+          {
+            options: cardCategories.map((c) => ({
+              value: c,
+              label: c === "All" ? "All labels" : c,
+              lead: c === "All" ? undefined : <Dot category={c} />,
+              count: c === "All" ? cards.length : cards.filter((x) => x.category === c).length,
+            })),
+          },
+        ]
+      : (() => {
+          const used = categories.filter((c) => c !== "All");
+          const countIn = (pred: (l: string) => boolean) => whoContacts.filter((c) => pred(c.category)).length;
+          return [
+            { options: [{ value: "All", label: "All labels", count: whoContacts.length }] },
+            {
+              title: "Groups",
+              options: labelGroups.map((g) => ({
+                value: `group:${g.id}`,
+                label: g.name,
+                hint: g.labels.join(", ") || "No labels yet",
+                count: countIn((l) => g.labels.includes(l)),
+              })),
+            },
+            {
+              title: labelGroups.length ? "Labels" : undefined,
+              options: used.map((l) => ({ value: l, label: l, lead: <Dot category={l} />, count: countIn((x) => x === l) })),
+            },
+          ];
+        })();
+
+  const branchSections: PickerSection[] = [
+    {
+      options: [
+        { value: "all", label: "All branches" },
+        { value: "main", label: "Main office" },
+        ...branches.map((b) => ({ value: b.id, label: b.name })),
+      ],
+    },
+  ];
+  const branchLabel = branchFilter === "all" ? "All" : branchFilter === "main" ? "Main office" : branchName(branchFilter) ?? "Branch";
+
+  const labelValue = tab === "cards" ? savedCardCategory : category;
+  const showLabelFilter = tab === "cards" ? cardCategories.length > 2 : contacts.length > 0;
+  const anyFilter = (showWho && who !== "all") || labelValue !== "All" || (showBranches && branchFilter !== "all");
+  function clearFilters() {
+    setWho("all");
+    setCategory("All");
+    setSavedCardCategory("All");
+    setBranchFilter("all");
+  }
 
   return (
     <div className="mx-auto max-w-lg px-4 pb-8 pt-5">
@@ -315,6 +504,16 @@ function SavedInner() {
         ))}
       </div>
 
+      {saveError && (
+        <div role="alert" className="mb-3 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+          <AlertCircle size={14} className="mt-px shrink-0" />
+          <span className="flex-1">{saveError}</span>
+          <button type="button" onClick={() => setSaveError(null)} className="font-medium underline">
+            OK
+          </button>
+        </div>
+      )}
+
       {/* Search & Sort */}
       <div className="mb-3 flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
@@ -341,55 +540,65 @@ function SavedInner() {
       </div>
 
       {/* Filters */}
-      {(showWho || showBranches || (tab === "cards" && cardCategories.length > 2) || (tab === "contacts" && categories.length > 2)) && (
-        <div className="mb-4 space-y-2">
-          {showBranches && (
-            <FilterRow>
-              <Chip active={branchFilter === "all"} onClick={() => setBranchFilter("all")}>All branches</Chip>
-              <Chip active={branchFilter === "main"} onClick={() => setBranchFilter("main")}>Main office</Chip>
-              {branches.map((b) => (
-                <Chip key={b.id} active={branchFilter === b.id} onClick={() => setBranchFilter(b.id)}>
-                  {b.name}
-                </Chip>
-              ))}
-            </FilterRow>
-          )}
+      {(showWho || showBranches || showLabelFilter) && (
+        <FilterRow>
           {showWho && (
-            <FilterRow>
-              <Chip active={who === "me"} onClick={() => setWho("me")}>
-                {tab === "cards" ? "Saved by me" : "My card"}
-              </Chip>
-              <Chip active={who === "all"} onClick={() => setWho("all")}>
-                All
-              </Chip>
-              {team.map((t) => (
-                <Chip key={t.id} active={who === t.id} onClick={() => setWho(t.id)}>
-                  {t.name.split(" ")[0]}
-                </Chip>
-              ))}
-            </FilterRow>
+            <FilterButton label="People" value={whoLabel(who)} active={who !== "all"} onClick={() => setPicker("people")} />
           )}
-          {tab === "cards" && cardCategories.length > 2 && (
-            <FilterRow>
-              {cardCategories.map((c) => (
-                <Chip key={c} active={savedCardCategory === c} onClick={() => setSavedCardCategory(c)}>
-                  {c !== "All" && <Dot category={c} />}
-                  {c}
-                </Chip>
-              ))}
-            </FilterRow>
+          {showLabelFilter && (
+            <FilterButton
+              label="Label"
+              value={labelValue === "All" ? "All" : tab === "cards" ? labelValue : labelFilterName(labelValue, labelGroups)}
+              active={labelValue !== "All"}
+              onClick={() => setPicker("label")}
+            />
           )}
-          {tab === "contacts" && categories.length > 2 && (
-            <FilterRow>
-              {categories.map((c) => (
-                <Chip key={c} active={category === c} onClick={() => setCategory(c)}>
-                  {c !== "All" && <Dot category={c} />}
-                  {c}
-                </Chip>
-              ))}
-            </FilterRow>
+          {showBranches && (
+            <FilterButton label="Branch" value={branchLabel} active={branchFilter !== "all"} onClick={() => setPicker("branch")} />
           )}
-        </div>
+          {anyFilter && <ClearFilters onClick={clearFilters} />}
+        </FilterRow>
+      )}
+
+      {picker === "people" && (
+        <PickerSheet title={tab === "cards" ? "Show cards saved by" : "Show contacts from"}sections={peopleSections} value={who} onPick={setWho} onClose={() => setPicker(null)} />
+      )}
+      {picker === "label" && (
+        <PickerSheet
+          title="Filter by label"
+          sections={labelSections}
+          value={labelValue}
+          onPick={tab === "cards" ? setSavedCardCategory : setCategory}
+          onClose={() => setPicker(null)}
+          footer={
+            tab === "contacts" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPicker(null);
+                  setManagingLabels(true);
+                }}
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] text-sm font-medium transition hover:bg-[var(--muted)]"
+              >
+                <Settings2 size={15} /> {isOwner ? "Edit labels & groups" : "See label groups"}
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+      {picker === "branch" && (
+        <PickerSheet title="Branch" sections={branchSections} value={branchFilter} onPick={setBranchFilter} onClose={() => setPicker(null)} />
+      )}
+      {managingLabels && (
+        <LabelManager
+          labels={allLabels}
+          counts={labelCounts}
+          groups={labelGroups}
+          canEdit={isOwner}
+          onRename={renameLabel}
+          onSaveGroups={saveLabelGroups}
+          onClose={() => setManagingLabels(false)}
+        />
       )}
 
       {tab === "cards" ? (
@@ -506,7 +715,9 @@ function SavedInner() {
         <ContactSheet
           contact={openContact}
           viaName={isOwner && openContact.employee_id ? teamName(openContact.employee_id) : null}
-          allCategories={Array.from(new Set([...DEFAULT_CATEGORIES, ...contacts.map((c) => c.category)]))}
+          allCategories={allLabels}
+          labelGroups={labelGroups}
+          onEditLabels={() => setManagingLabels(true)}
           onClose={() => setOpenContact(null)}
           onCategory={(cat) => updateContact(openContact.id, { category: cat })}
           onNote={(note) => updateContact(openContact.id, { note })}
@@ -554,7 +765,7 @@ function formatPhone(phone: string | null) {
 }
 
 function FilterRow({ children }: { children: React.ReactNode }) {
-  return <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5 scrollbar-hide">{children}</div>;
+  return <div className="-mx-4 mb-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 scrollbar-hide">{children}</div>;
 }
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -574,10 +785,34 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   );
 }
 
+function NoteStatus({ status, onRetry }: { status: NoteSaveStatus; onRetry: () => void }) {
+  if (status === "saving")
+    return (
+      <span role="status" className="flex items-center gap-1 text-[11px] text-[var(--muted-foreground)]">
+        <Loader2 size={11} className="animate-spin" /> Saving…
+      </span>
+    );
+  if (status === "saved")
+    return (
+      <span role="status" className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+        <Check size={11} /> Saved
+      </span>
+    );
+  if (status === "error")
+    return (
+      <button type="button" onClick={onRetry} className="flex items-center gap-1 text-[11px] font-medium text-red-600 dark:text-red-400">
+        <AlertCircle size={11} /> Couldn&apos;t save. Tap to retry
+      </button>
+    );
+  return null;
+}
+
 function ContactSheet({
   contact,
   viaName,
   allCategories,
+  labelGroups,
+  onEditLabels,
   onClose,
   onCategory,
   onNote,
@@ -588,9 +823,11 @@ function ContactSheet({
   contact: ContactRow;
   viaName: string | null;
   allCategories: string[];
+  labelGroups: LabelGroup[];
+  onEditLabels: () => void;
   onClose: () => void;
   onCategory: (c: string) => void;
-  onNote: (n: string | null) => void;
+  onNote: (n: string | null) => Promise<boolean>;
   onDetails: (d: { name: string; phone: string | null; email: string | null }) => void;
   onPhotosUpdated: (p: { card_front_path: string | null; card_back_path: string | null }) => void;
   onDelete: () => void;
@@ -619,20 +856,21 @@ function ContactSheet({
 
   const [adding, setAdding] = useState(false);
   const [newCat, setNewCat] = useState("");
-  const [note, setNote] = useState(contact.note ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const notes = useNoteAutosave(contact.note ?? "", onNote);
 
   function close() {
-    if (note !== (contact.note ?? "")) onNote(note.trim() || null);
+    notes.flush();
     onClose();
   }
   function addCategory() {
-    const c = newCat.trim().replace(/\s+/g, " ").slice(0, 24);
+    const c = tidyLabel(newCat);
     if (!c) return;
-    onCategory(c[0].toUpperCase() + c.slice(1));
+    onCategory(c);
     setAdding(false);
     setNewCat("");
   }
+  const { sections: labelSections, rest: otherLabels } = groupLabels(allCategories, labelGroups);
 
   const meta = [
     viaName ? `Opened ${viaName.split(" ")[0]}'s card` : "Opened your card",
@@ -694,10 +932,10 @@ function ContactSheet({
           >
             <Camera size={18} className="text-[var(--muted-foreground)]" />
             <span className="text-xs font-medium text-[var(--foreground)]">
-              Upload business card photo
+              Add business card photo
             </span>
             <span className="text-[11px] text-[var(--muted-foreground)]">
-              Attach front & back photos of their physical card
+              Take a photo or upload the front & back of their card
             </span>
           </button>
         )}
@@ -775,9 +1013,34 @@ function ContactSheet({
       </>
       )}
 
-      <p className="mb-2 mt-5 text-[13px] font-medium">Category</p>
+      <div className="mb-2 mt-5 flex items-center justify-between">
+        <p className="text-[13px] font-medium">Label</p>
+        <button
+          type="button"
+          onClick={onEditLabels}
+          className="flex items-center gap-1 text-xs font-medium text-[var(--muted-foreground)] transition hover:text-[var(--foreground)]"
+        >
+          <Settings2 size={12} /> Edit labels
+        </button>
+      </div>
+      {labelSections.map((s) => (
+        <div key={s.id} className="mb-2.5">
+          <p className="mb-1 text-[11px] font-medium text-[var(--muted-foreground)]">{s.name}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {s.labels.map((c) => (
+              <Chip key={c} active={contact.category === c} onClick={() => onCategory(c)}>
+                <Dot category={c} />
+                {c}
+              </Chip>
+            ))}
+          </div>
+        </div>
+      ))}
+      {labelSections.length > 0 && otherLabels.length > 0 && (
+        <p className="mb-1 text-[11px] font-medium text-[var(--muted-foreground)]">Other labels</p>
+      )}
       <div className="flex flex-wrap gap-1.5">
-        {allCategories.map((c) => (
+        {otherLabels.map((c) => (
           <Chip key={c} active={contact.category === c} onClick={() => onCategory(c)}>
             <Dot category={c} />
             {c}
@@ -790,7 +1053,8 @@ function ContactSheet({
               value={newCat}
               onChange={(e) => setNewCat(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addCategory()}
-              placeholder="Category name"
+              placeholder="Label name"
+              maxLength={24}
               className="h-7 w-32 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-xs outline-none focus:border-[var(--muted-foreground)]"
             />
             <button type="button" onClick={addCategory} className="h-7 rounded-md bg-[var(--foreground)] px-2.5 text-xs font-medium text-[var(--background)]">
@@ -803,22 +1067,42 @@ function ContactSheet({
             onClick={() => setAdding(true)}
             className="flex h-7 items-center gap-1 rounded-md border border-dashed border-[var(--border)] px-2.5 text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
           >
-            <Plus size={12} /> New category
+            <Plus size={12} /> New label
           </button>
         )}
       </div>
 
-      <label className="mt-5 block">
-        <span className={ui.label}>Note</span>
+      <div className="mt-5">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label htmlFor="contact-note" className="text-[13px] font-medium">
+            Note
+          </label>
+          <NoteStatus status={notes.status} onRetry={notes.save} />
+        </div>
         <textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          onBlur={() => note !== (contact.note ?? "") && onNote(note.trim() || null)}
+          id="contact-note"
+          value={notes.value}
+          onChange={(e) => notes.setValue(e.target.value)}
+          onBlur={notes.flush}
           rows={3}
+          maxLength={500}
           placeholder="Add a note, e.g. asked for a quote for 50 units"
           className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-sm outline-none transition placeholder:text-[var(--muted-foreground)] focus:border-[var(--muted-foreground)]"
         />
-      </label>
+        {notes.dirty && (
+          <div className="mt-1.5 flex justify-end">
+            <button
+              type="button"
+              // mousedown: save before the textarea blur moves focus
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={notes.save}
+              className="flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-xs font-semibold text-[var(--primary-foreground)] transition hover:opacity-90"
+            >
+              <Check size={13} /> Save note
+            </button>
+          </div>
+        )}
+      </div>
 
       <button
         type="button"
@@ -851,7 +1135,7 @@ function EditBusinessCardModal({
   const [frontPath, setFrontPath] = useState(initialFrontPath);
   const [backPath, setBackPath] = useState(initialBackPath);
   const [urls, setUrls] = useState<Record<string, string>>({});
-  const [uploadingSide, setUploadingSide] = useState<"front" | "back" | null>(null);
+  const [busy, setBusy] = useState<{ side: "front" | "back"; step: "preparing" | "uploading" } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -861,197 +1145,158 @@ function EditBusinessCardModal({
     }
   }, [frontPath, backPath]);
 
-  async function handleUpload(file: File, side: "front" | "back") {
-    setUploadingSide(side);
-    setError(null);
-    try {
-      const formData = new FormData();
-      formData.append(side, file);
-      const res = await fetch(`/api/contacts/${contactId}/photos`, {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to upload photo");
-      setFrontPath(data.card_front_path);
-      setBackPath(data.card_back_path);
-      onUpdated({
-        card_front_path: data.card_front_path,
-        card_back_path: data.card_back_path,
-      });
-    } catch (err: any) {
-      setError(err.message || "Failed to upload photo");
-    } finally {
-      setUploadingSide(null);
-    }
-  }
-
-  const frontUrl = frontPath ? urls[frontPath] : null;
-  const backUrl = backPath ? urls[backPath] : null;
+  const handleUpload = useCallback(
+    async (file: File, side: "front" | "back") => {
+      setError(null);
+      if (file.type && !file.type.startsWith("image/")) {
+        setError("Please choose a photo (JPG, PNG, WebP or HEIC).");
+        return;
+      }
+      setBusy({ side, step: "preparing" });
+      try {
+        // Phone camera photos are 3-5 MB; shrink to a sharp ~150 KB WebP first.
+        let compressed;
+        try {
+          compressed = await compressCardPhoto(file);
+        } catch {
+          throw new Error("This photo couldn't be opened. Try taking it again, or choose a JPG or PNG.");
+        }
+        setBusy({ side, step: "uploading" });
+        const formData = new FormData();
+        formData.append(side, compressed.blob, `${side}.${compressed.format === "webp" ? "webp" : "jpg"}`);
+        const res = await fetch(`/api/contacts/${contactId}/photos`, { method: "POST", body: formData });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Couldn't upload the photo. Please try again.");
+        setFrontPath(data.card_front_path);
+        setBackPath(data.card_back_path);
+        onUpdated({ card_front_path: data.card_front_path, card_back_path: data.card_back_path });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Couldn't upload the photo. Please try again.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [contactId, onUpdated]
+  );
 
   return (
     <Sheet
-      title="Business Card Photos"
-      description={`Manage physical card photos for ${contactName}`}
+      title="Business card photos"
+      description={`Front and back of ${contactName}'s visiting card`}
       zIndex={100}
-      onClose={onClose}
+      onClose={busy ? undefined : onClose}
+      footer={
+        <button type="button" onClick={onClose} disabled={!!busy} className={ui.primary}>
+          Done
+        </button>
+      }
     >
       <div className="space-y-4">
         {error && (
-          <p className="rounded-[5px] border border-rose-500/20 bg-rose-500/10 p-2.5 text-xs text-rose-600">
+          <p role="alert" className="rounded-[5px] border border-rose-500/20 bg-rose-500/10 p-2.5 text-xs text-rose-600 dark:text-rose-400">
             {error}
           </p>
         )}
-
-        {/* Front Photo Card */}
-        <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-              Front Side
-            </span>
-            {frontPath && (
-              <span className="rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--foreground)]">
-                Uploaded
-              </span>
-            )}
-          </div>
-
-          {frontUrl ? (
-            <div className="space-y-2.5">
-              <div className="relative aspect-[1.6] w-full overflow-hidden rounded-[5px] border border-[var(--border)] bg-[var(--muted)]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={frontUrl}
-                  alt="Front side of business card"
-                  className="h-full w-full object-cover"
-                />
-              </div>
-              <label className="flex items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)] cursor-pointer transition">
-                {uploadingSide === "front" ? (
-                  <Loader2 size={14} className="animate-spin text-[var(--muted-foreground)]" />
-                ) : (
-                  <Camera size={14} />
-                )}
-                <span>{uploadingSide === "front" ? "Uploading front photo..." : "Replace Front Photo"}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={uploadingSide !== null}
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleUpload(f, "front");
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            </div>
-          ) : (
-            <label className="flex aspect-[1.8] w-full flex-col items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[var(--border)] p-4 text-center hover:border-[var(--muted-foreground)] hover:bg-[var(--muted)]/20 cursor-pointer transition">
-              {uploadingSide === "front" ? (
-                <Loader2 size={20} className="animate-spin text-[var(--muted-foreground)]" />
-              ) : (
-                <Upload size={20} className="text-[var(--muted-foreground)]" />
-              )}
-              <span className="text-xs font-medium text-[var(--foreground)]">
-                {uploadingSide === "front" ? "Uploading front photo..." : "Upload Front Photo"}
-              </span>
-              <span className="text-[10px] text-[var(--muted-foreground)]">PNG, JPG, WebP</span>
-              <input
-                type="file"
-                accept="image/*"
-                disabled={uploadingSide !== null}
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleUpload(f, "front");
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          )}
-        </div>
-
-        {/* Back Photo Card */}
-        <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-              Back Side (Optional)
-            </span>
-            {backPath && (
-              <span className="rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--foreground)]">
-                Uploaded
-              </span>
-            )}
-          </div>
-
-          {backUrl ? (
-            <div className="space-y-2.5">
-              <div className="relative aspect-[1.6] w-full overflow-hidden rounded-[5px] border border-[var(--border)] bg-[var(--muted)]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={backUrl}
-                  alt="Back side of business card"
-                  className="h-full w-full object-cover"
-                />
-              </div>
-              <label className="flex items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)] cursor-pointer transition">
-                {uploadingSide === "back" ? (
-                  <Loader2 size={14} className="animate-spin text-[var(--muted-foreground)]" />
-                ) : (
-                  <Camera size={14} />
-                )}
-                <span>{uploadingSide === "back" ? "Uploading back photo..." : "Replace Back Photo"}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={uploadingSide !== null}
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleUpload(f, "back");
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            </div>
-          ) : (
-            <label className="flex aspect-[1.8] w-full flex-col items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[var(--border)] p-4 text-center hover:border-[var(--muted-foreground)] hover:bg-[var(--muted)]/20 cursor-pointer transition">
-              {uploadingSide === "back" ? (
-                <Loader2 size={20} className="animate-spin text-[var(--muted-foreground)]" />
-              ) : (
-                <Upload size={20} className="text-[var(--muted-foreground)]" />
-              )}
-              <span className="text-xs font-medium text-[var(--foreground)]">
-                {uploadingSide === "back" ? "Uploading back photo..." : "Upload Back Photo (Optional)"}
-              </span>
-              <span className="text-[10px] text-[var(--muted-foreground)]">PNG, JPG, WebP</span>
-              <input
-                type="file"
-                accept="image/*"
-                disabled={uploadingSide !== null}
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleUpload(f, "back");
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          )}
-        </div>
-
-        <div className="pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full rounded-[5px] bg-[var(--foreground)] py-2.5 text-xs font-semibold text-[var(--background)] hover:opacity-90 transition cursor-pointer"
-          >
-            Done
-          </button>
-        </div>
+        <CardSide
+          title="Front side"
+          side="front"
+          path={frontPath}
+          url={frontPath ? urls[frontPath] : null}
+          busy={busy}
+          onFile={handleUpload}
+        />
+        <CardSide
+          title="Back side (optional)"
+          side="back"
+          path={backPath}
+          url={backPath ? urls[backPath] : null}
+          busy={busy}
+          onFile={handleUpload}
+        />
+        <p className="text-center text-[11px] text-[var(--muted-foreground)]">
+          Photos are shrunk to a small, sharp WebP before upload and kept private.
+        </p>
       </div>
     </Sheet>
+  );
+}
+
+/** One side of the card: preview plus "Take photo" (camera) and "Upload" (gallery / files). */
+function CardSide({
+  title,
+  side,
+  path,
+  url,
+  busy,
+  onFile,
+}: {
+  title: string;
+  side: "front" | "back";
+  path: string | null;
+  url: string | null;
+  busy: { side: "front" | "back"; step: "preparing" | "uploading" } | null;
+  onFile: (file: File, side: "front" | "back") => void;
+}) {
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const mine = busy?.side === side;
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (f) onFile(f, side);
+  };
+
+  return (
+    <div className="space-y-2.5 rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-3.5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">{title}</span>
+        {path && (
+          <span className="rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[10px] font-medium">Added</span>
+        )}
+      </div>
+
+      <div className="relative flex aspect-[1.7] w-full items-center justify-center overflow-hidden rounded-[5px] border border-dashed border-[var(--border)] bg-[var(--muted)]/40">
+        {url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt={`${title} of business card`} className="h-full w-full object-cover" />
+        ) : (
+          !mine && (
+            <span className="flex flex-col items-center gap-1 text-[var(--muted-foreground)]">
+              <IdCard size={22} />
+              <span className="text-[11px]">No photo yet</span>
+            </span>
+          )
+        )}
+        {mine && (
+          <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[var(--card)]/85 text-xs font-medium">
+            <Loader2 size={18} className="animate-spin" />
+            {busy?.step === "preparing" ? "Preparing photo…" : "Uploading…"}
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          disabled={!!busy}
+          onClick={() => cameraRef.current?.click()}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-[5px] bg-[var(--primary)] text-xs font-semibold text-[var(--primary-foreground)] transition hover:opacity-90 disabled:opacity-50"
+        >
+          <Camera size={15} /> {path ? "Retake photo" : "Take photo"}
+        </button>
+        <button
+          type="button"
+          disabled={!!busy}
+          onClick={() => fileRef.current?.click()}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] text-xs font-medium transition hover:bg-[var(--muted)] disabled:opacity-50"
+        >
+          <ImageUp size={15} /> Upload
+        </button>
+      </div>
+      {/* capture opens the back camera on phones; on computers it falls back to a file picker */}
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} />
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={pick} />
+    </div>
   );
 }
 

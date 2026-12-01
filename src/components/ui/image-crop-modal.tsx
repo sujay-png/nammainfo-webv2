@@ -156,9 +156,13 @@ export default function CropModal({
             step={0.05}
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
-            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--muted)] accent-[var(--accent)]
-              [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none
-              [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--accent)]"
+            aria-label="Zoom"
+            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--border)] accent-[var(--primary)]
+              [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none
+              [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-[var(--card)]
+              [&::-webkit-slider-thumb]:bg-[var(--primary)] [&::-webkit-slider-thumb]:shadow
+              [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:rounded-full
+              [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-[var(--card)] [&::-moz-range-thumb]:bg-[var(--primary)]"
           />
           <ZoomIn size={16} className="text-[var(--muted-foreground)]" />
         </div>
@@ -167,17 +171,17 @@ export default function CropModal({
         <div className="flex gap-3 border-t border-[var(--border)] px-4 py-3">
           <button
             onClick={onCancel}
-            className="flex-1 rounded-xl border border-[var(--border)] py-2.5 text-sm font-medium transition hover:bg-[var(--muted)]"
+            className="flex-1 rounded-xl border border-[var(--border)] py-2.5 text-sm font-medium text-[var(--foreground)] transition hover:bg-[var(--muted)]"
           >
             Cancel
           </button>
           <button
             onClick={handleConfirm}
             disabled={saving}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--primary)] py-2.5 text-sm font-semibold text-[var(--primary-foreground)] transition hover:opacity-90 disabled:opacity-50"
           >
             {saving ? (
-              <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+              <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current/30 border-t-current" />
             ) : (
               <Check size={16} />
             )}

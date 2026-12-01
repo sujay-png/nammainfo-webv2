@@ -114,77 +114,104 @@ function OwnerTeamPage() {
     };
   }, [load]);
 
+  /** A database error in words the owner can act on. */
+  function teamError(action: string, err: { message?: string; code?: string } | null | undefined) {
+    const m = err?.message ?? "";
+    if (/card slots|team slots/i.test(m)) return "No free card slots. Team members and branches share your slots. Please buy more cards first.";
+    if (/already used by a branch/i.test(m)) return m;
+    if (/duplicate key|unique/i.test(m)) return `Couldn't ${action}: that card link is already taken. Change the name slightly and try again.`;
+    if (/row-level security|permission denied|42501/i.test(m + (err?.code ?? ""))) {
+      return `Couldn't ${action}: your login doesn't have permission. Please sign out and sign in again as the business owner.`;
+    }
+    if (/billing fields/i.test(m)) return `Couldn't ${action}: plan details of a team member can only be changed by Namma Info.`;
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return `Couldn't ${action}: no internet connection. Please try again.`;
+    return `Couldn't ${action}${m ? `: ${m}` : ". Please try again."}`;
+  }
+
   async function addEmployee() {
-    if (!profile || !newEmp.name || !newEmp.designation) return;
+    if (!profile) {
+      alert("Your business profile is still loading. Please wait a moment and try again.");
+      return;
+    }
+    if (!newEmp.name.trim() || !newEmp.designation.trim()) {
+      alert("Please fill in the name and designation.");
+      return;
+    }
     if (!isTrial && availableSlots <= 0) {
       alert("No free card slots. Team members and branches share your slots. Please buy more cards first.");
       setShowBuyTeamModal(true);
       return;
     }
     setSaving(true);
-    const supabase = createClient();
+    try {
+      const supabase = createClient();
 
-    // A free link in this business: team members and branches share
-    // nammainfo.in/<you>/<link>, so "sujay" becomes "sujay-2" if taken.
-    const slug = uniqueSlug(newEmp.name, [
-      ...employees.map((e) => e.slug),
-      ...branches.map((b) => b.slug),
-    ]);
+      // A free link in this business: team members and branches share
+      // nammainfo.in/<you>/<link>, so "sujay" becomes "sujay-2" if taken.
+      const slug = uniqueSlug(newEmp.name, [
+        ...employees.map((e) => e.slug),
+        ...branches.map((b) => b.slug),
+      ]);
 
-    const { data: insertedEmp, error } = await supabase
-      .from("employees")
-      .insert({
-        owner_id: profile.id,
-        name: newEmp.name,
-        designation: newEmp.designation,
-        email: newEmp.email || null,
-        phone: newEmp.phone || null,
-        slug,
-        ...(newEmp.branch_id ? { branch_id: newEmp.branch_id } : {}),
-        is_premium: true,
-        status: "active",
-        subscription_started_at: profile.subscription_started_at || new Date().toISOString(),
-        subscription_expires_at: profile.membership_expires_at || null,
-      })
-      .select("id")
-      .single();
+      const { data: insertedEmp, error } = await supabase
+        .from("employees")
+        .insert({
+          owner_id: profile.id,
+          name: newEmp.name.trim(),
+          designation: newEmp.designation.trim(),
+          email: newEmp.email.trim() || null,
+          phone: newEmp.phone.trim() || null,
+          slug,
+          ...(newEmp.branch_id ? { branch_id: newEmp.branch_id } : {}),
+          is_premium: true,
+          status: "active",
+          subscription_started_at: profile.subscription_started_at || new Date().toISOString(),
+          subscription_expires_at: profile.membership_expires_at || null,
+        })
+        .select("id")
+        .single();
 
-    if (!error && insertedEmp) {
-      // Queue card print specification & notify Admin
-      await fetch("/api/team/card-spec", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "submit_card_spec",
-          targetType: "employee",
-          targetId: insertedEmp.id,
-          designMode: newEmp.card_design_mode,
-          designFileUrl: newEmp.card_design_url || null,
-          designNotes: newEmp.card_design_notes || null,
-        }),
-      }).catch(() => {});
+      if (!error && insertedEmp) {
+        // Queue card print specification & notify Admin
+        await fetch("/api/team/card-spec", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "submit_card_spec",
+            targetType: "employee",
+            targetId: insertedEmp.id,
+            designMode: newEmp.card_design_mode,
+            designFileUrl: newEmp.card_design_url || null,
+            designNotes: newEmp.card_design_notes || null,
+          }),
+        }).catch(() => {});
 
-      setNewEmp({
-        name: "",
-        designation: "",
-        email: "",
-        phone: "",
-        branch_id: "",
-        card_design_mode: "company_template",
-        card_design_url: "",
-        card_design_notes: "",
-      });
-      setShowAdd(false);
-      load();
-    } else if (error && /team slots|card slots/i.test(error.message)) {
-      // The database checks paid slots too (e.g. if this page was out of date).
-      alert("No free card slots. Team members and branches share your slots. Please buy more cards first.");
-      setShowAdd(false);
-      setShowBuyTeamModal(true);
-    } else if (error) {
-      alert(`Couldn't add this member: ${error.message}`);
+        setNewEmp({
+          name: "",
+          designation: "",
+          email: "",
+          phone: "",
+          branch_id: "",
+          card_design_mode: "company_template",
+          card_design_url: "",
+          card_design_notes: "",
+        });
+        setShowAdd(false);
+        load();
+      } else if (error && /team slots|card slots/i.test(error.message)) {
+        // The database checks paid slots too (e.g. if this page was out of date).
+        alert(teamError("add this member", error));
+        setShowAdd(false);
+        setShowBuyTeamModal(true);
+      } else {
+        console.error("[team] add failed", error);
+        alert(teamError("add this member", error));
+      }
+    } catch (e) {
+      alert(teamError("add this member", e instanceof Error ? e : null));
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   }
 
   async function uploadCardArtworkFile(file: File, prefix: string): Promise<string | null> {
@@ -228,42 +255,55 @@ function OwnerTeamPage() {
 
   async function updateEmployee() {
     if (!editingEmp) return;
-    setSaving(true);
-    const supabase = createClient();
-
-    // The card link (slug) is NOT changed on rename: printed cards and
-    // QR codes keep working. Moving to a branch changes the link to
-    // /<you>/<branch>/<slug>; the old link redirects there.
-    const { error } = await supabase
-      .from("employees")
-      .update({
-        name: editingEmp.name,
-        designation: editingEmp.designation,
-        email: editingEmp.email || null,
-        phone: editingEmp.phone || null,
-        ...(branches.length > 0 || editingEmp.branch_id ? { branch_id: editingEmp.branch_id || null } : {}),
-      })
-      .eq("id", editingEmp.id);
-
-    if (!error) {
-      await fetch("/api/team/card-spec", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "submit_card_spec",
-          targetType: "employee",
-          targetId: editingEmp.id,
-          designMode: editingEmp.card_design_mode || "company_template",
-          designFileUrl: editingEmp.card_design_url || null,
-          designNotes: editingEmp.card_design_notes || null,
-        }),
-      }).catch(() => {});
-      setEditingEmp(null);
-      load();
-    } else {
-      alert(`Couldn't save: ${error.message}`);
+    if (!editingEmp.name.trim() || !editingEmp.designation?.trim()) {
+      alert("Please fill in the name and designation.");
+      return;
     }
-    setSaving(false);
+    setSaving(true);
+    try {
+      const supabase = createClient();
+
+      // The card link (slug) is NOT changed on rename: printed cards and
+      // QR codes keep working. Moving to a branch changes the link to
+      // /<you>/<branch>/<slug>; the old link redirects there.
+      const { data: updatedRows, error: updateError } = await supabase
+        .from("employees")
+        .update({
+          name: editingEmp.name.trim(),
+          designation: editingEmp.designation.trim(),
+          email: editingEmp.email?.trim() || null,
+          phone: editingEmp.phone?.trim() || null,
+          ...(branches.length > 0 || editingEmp.branch_id ? { branch_id: editingEmp.branch_id || null } : {}),
+        })
+        .eq("id", editingEmp.id)
+        .select("id");
+      // An update the database quietly skipped (0 rows) is a failure too.
+      const error = updateError ?? (!updatedRows || updatedRows.length === 0 ? { message: "row-level security: no row updated" } : null);
+
+      if (!error) {
+        await fetch("/api/team/card-spec", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "submit_card_spec",
+            targetType: "employee",
+            targetId: editingEmp.id,
+            designMode: editingEmp.card_design_mode || "company_template",
+            designFileUrl: editingEmp.card_design_url || null,
+            designNotes: editingEmp.card_design_notes || null,
+          }),
+        }).catch(() => {});
+        setEditingEmp(null);
+        load();
+      } else {
+        console.error("[team] update failed", error);
+        alert(teamError("save the changes", error));
+      }
+    } catch (e) {
+      alert(teamError("save the changes", e instanceof Error ? e : null));
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function deleteEmployee(id: string) {
@@ -347,10 +387,17 @@ function OwnerTeamPage() {
       data: { publicUrl },
     } = supabase.storage.from("avatars").getPublicUrl(path);
 
-    await supabase
+    const { data: photoRows, error: photoError } = await supabase
       .from("employees")
       .update({ [field]: publicUrl })
-      .eq("id", empId);
+      .eq("id", empId)
+      .select("id");
+    if (photoError || !photoRows?.length) {
+      console.error("[team] photo save failed", photoError);
+      alert(teamError("save the photo", photoError ?? { message: "row-level security: no row updated" }));
+      setPhotoUploading(null);
+      return;
+    }
 
     setEmployees((prev) =>
       prev.map((e) =>

@@ -52,6 +52,8 @@ export const userManualToc: TocEntry[] = [
   ] },
   { id: "saved", title: "Contacts and saved cards", children: [
     { id: "contacts", title: "Contacts" },
+    { id: "contact-filters", title: "Finding contacts: filters" },
+    { id: "contact-labels", title: "Labels and label groups" },
     { id: "greet-whatsapp", title: "Greet a contact on WhatsApp" },
     { id: "saved-cards", title: "Saved cards" },
   ] },
@@ -541,16 +543,71 @@ export default function UserManualContent() {
         </p>
 
         <Sub id="contacts" title="Contacts">
+          <p>
+            As the business owner you see <strong>everyone&apos;s</strong> contacts: people who opened your card and people who opened
+            any team member&apos;s card. Contacts from a team member&apos;s card show <em>via Ravi</em> under the name. The team member sees
+            the same contact in their own dashboard.
+          </p>
           <p>Tap a contact to:</p>
           <ul>
             <li><strong>Call</strong>, <strong>WhatsApp</strong> or <strong>Email</strong> them in one tap.</li>
-            <li>Put them in a category: <strong>New</strong>, <strong>Hot lead</strong>, <strong>Customer</strong>, or one you create with <strong>New category</strong>.</li>
-            <li>Write a <strong>Note</strong>, for example <em>Wants a quote for 50 litres</em>.</li>
-            <li>See their <strong>business card photos</strong> (front and back). Tap a photo to see it full size.</li>
+            <li>Give them a <strong>Label</strong>: <strong>New</strong>, <strong>Customer</strong>, <strong>Lead</strong>, or one you create with <strong>New label</strong> (for example <em>Bbb - Ponda</em>).</li>
+            <li>
+              Write a <strong>Note</strong>, for example <em>Wants a quote for 50 litres</em>. The note saves by itself a second after you
+              stop typing, and also when you close the contact or press your phone&apos;s Back button. You can tap <strong>Save note</strong>{" "}
+              to save straight away. <em>Saved</em> appears next to the note when it&apos;s stored.
+            </li>
+            <li>
+              Add their <strong>business card photos</strong> (front and back): tap <strong>Add business card photo</strong>, then{" "}
+              <strong>Take photo</strong> to open the camera, or <strong>Upload</strong> to pick a photo you already have. Photos are made
+              small and sharp automatically. Tap a photo to see it full size; <strong>Edit card</strong> lets you retake it.
+            </li>
             <li><strong>Edit details</strong> to fix the name or number, or type them in from the card photo.</li>
             <li><strong>Delete contact</strong> (tap twice to confirm). This also deletes their card photos.</li>
           </ul>
           <p>If the same person opens your card again, Namma Info updates their entry instead of creating a duplicate.</p>
+          <Callout kind="info">
+            <p>If a note can&apos;t be saved (for example, no internet), the note shows <strong>Couldn&apos;t save. Tap to retry</strong>, and a message appears at the top of the list.</p>
+          </Callout>
+        </Sub>
+
+        <Sub id="contact-filters" title="Finding contacts: filters">
+          <p>Under the search box there is one row of small filter buttons. Tap one to choose from a list with counts:</p>
+          <div className={s.tableWrap}>
+            <table>
+              <thead><tr><th>Filter</th><th>Choices</th></tr></thead>
+              <tbody>
+                <tr><td>People (owners with a team)</td><td><strong>Everyone</strong> (the default), <strong>My card</strong>, or one team member</td></tr>
+                <tr><td>Label</td><td><strong>All labels</strong>, a label group (for example <em>BBB events</em>), or one label</td></tr>
+                <tr><td>Branch (owners with branches)</td><td><strong>All</strong>, <strong>Main office</strong> or one branch</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Tap <strong>Clear</strong> to remove all filters. Saved cards have the same People and Label filters.</p>
+        </Sub>
+
+        <Sub id="contact-labels" title="Labels and label groups">
+          <p>
+            Open <strong>Label</strong> → <strong>Edit labels &amp; groups</strong>, or <strong>Edit labels</strong> inside a contact.
+          </p>
+          <ul>
+            <li><strong>Rename</strong> a label (pencil): every contact with that label changes at once.</li>
+            <li><strong>Delete</strong> a label (bin, then confirm): those contacts go back to <strong>New</strong>.</li>
+            <li>The six built-in labels (New, Customer, Lead, Supplier, Partner, Personal) can&apos;t be renamed or deleted.</li>
+          </ul>
+          <p>
+            <strong>Label groups</strong> put related labels together. For example, a group <em>BBB events</em> with <em>Bbb - Ponda</em>,{" "}
+            <em>Bbb - Hyderabad</em> and <em>BBB - Vijayavada</em>. Filter by the group to see all three at once. Inside a contact, labels
+            are shown under their group names.
+          </p>
+          <Steps>
+            <Step>Open the <strong>Groups</strong> tab and tap <strong>New group</strong>.</Step>
+            <Step>Type the group name and tap the labels that belong in it.</Step>
+            <Step>Tap <strong>Save groups</strong>.</Step>
+          </Steps>
+          <Callout kind="info">
+            <p>Only the business owner can change labels and groups. Team members see the same groups and can still pick labels for their contacts.</p>
+          </Callout>
         </Sub>
 
         <Sub id="greet-whatsapp" title="Greet a contact on WhatsApp">
@@ -674,6 +731,10 @@ export default function UserManualContent() {
             <Step>If you have branches, choose where they work in <strong>Works at</strong> (main office or a branch).</Step>
             <Step>Tap <strong>Add Member</strong> to save. You can edit their details, change their photo and cover, or remove them later.</Step>
           </Steps>
+          <p>
+            Removing a team member keeps the contacts they collected: they stay in your Contacts, under <strong>My card</strong>. If adding,
+            saving or removing doesn&apos;t work, a message now says why (for example, no free card slots).
+          </p>
           <Callout kind="info" title="Their link never changes">
             <p>
               Each member&apos;s link is made from their name when you add them, for example <em>nammainfo.in/yourbusiness/ravi</em>. If two
@@ -778,7 +839,7 @@ export default function UserManualContent() {
           <Callout kind="tip">
             <p>Cards printed before you added branches keep working: the old link <em>nammainfo.in/abc/sujay</em> takes visitors to the new one automatically.</p>
           </Callout>
-          <p>In <strong>Saved → Contacts</strong>, use the branch chips (<strong>All branches</strong>, <strong>Main office</strong>, each branch) to see the contacts from one location.</p>
+          <p>In <strong>Saved → Contacts</strong>, use the <strong>Branch</strong> filter (<strong>All</strong>, <strong>Main office</strong>, each branch) to see the contacts from one location.</p>
         </Sub>
 
         <Sub id="branches-manage" title="Hide, reorder or delete">
@@ -799,7 +860,7 @@ export default function UserManualContent() {
 
         <Sub id="home" title="Home">
           <ul>
-            <li><strong>Card taps</strong>, <strong>Reviews</strong>, <strong>Team</strong> and <strong>Connections</strong> at a glance.</li>
+            <li><strong>Card taps</strong>, <strong>Contacts</strong> (people who shared their details on your or your team&apos;s cards, with how many are new this week), <strong>Team</strong> and <strong>Saved cards</strong> at a glance. Tap Contacts or Saved cards to open the list.</li>
             <li><strong>Account Status</strong>: your plan, days left and physical card status, with Upgrade, trial or Renew buttons.</li>
             <li><strong>Profile Completion</strong> and shortcuts to Edit Profile, Scan Card and Settings.</li>
             <li><strong>Recent Connections</strong> and <strong>Business Stats</strong>.</li>

@@ -20,6 +20,7 @@ import {
   Settings,
   Clock,
   CheckCircle2,
+  Bookmark,
 } from "lucide-react";
 import Link from "next/link";
 import { createClient } from "@/supabase/client";
@@ -81,21 +82,35 @@ function StatCard({
   icon: Icon,
   label,
   value,
+  hint,
+  href,
 }: {
   icon: React.ElementType;
   label: string;
   value: string | number;
+  hint?: string;
+  href?: string;
 }) {
-  return (
-    <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4">
+  const body = (
+    <>
       <div className="mb-2 flex items-center gap-2 text-[var(--muted-foreground)]">
         <Icon size={16} strokeWidth={1.6} />
         <span className="font-mono text-[11px] uppercase tracking-wider">{label}</span>
+        {href && <ChevronRight size={14} className="ml-auto" />}
       </div>
       <p className="font-headline text-2xl font-semibold text-[var(--foreground)]">
         {value}
       </p>
-    </div>
+      {hint && <p className="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">{hint}</p>}
+    </>
+  );
+  const box = "block rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4";
+  return href ? (
+    <Link href={href} className={`${box} transition hover:bg-[var(--muted)]`}>
+      {body}
+    </Link>
+  ) : (
+    <div className={box}>{body}</div>
   );
 }
 
@@ -453,7 +468,9 @@ function OwnerHomePage() {
   const [branchCount, setBranchCount] = useState(0);
   const [connections, setConnections] = useState<EnrichedConnection[]>([]);
   const [tapCount, setTapCount] = useState(0);
-  const [reviewCount, setReviewCount] = useState(0);
+  // Dashboard KPI: people who shared their details on your cards (yours + team).
+  const [contactCount, setContactCount] = useState(0);
+  const [newContactCount, setNewContactCount] = useState(0);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showRenewalModal, setShowRenewalModal] = useState(false);
 
@@ -468,7 +485,8 @@ function OwnerHomePage() {
       if (!user || !isMounted) return;
 
       // Fetch all data in parallel
-      const [profileRes, cardRes, reviewRes, employeeRes, connectionRes, reviewCountRes, branchTotal] =
+      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const [profileRes, cardRes, reviewRes, employeeRes, connectionRes, contactCountRes, newContactRes, branchTotal] =
         await Promise.all([
           supabase.from("profiles").select("*").eq("id", user.id).single(),
           supabase
@@ -495,9 +513,14 @@ function OwnerHomePage() {
             .eq("user_id", user.id)
             .order("created_at", { ascending: false }),
           supabase
-            .from("reviews")
+            .from("contacts")
             .select("id", { count: "exact", head: true })
-            .eq("profile_id", user.id),
+            .eq("owner_id", user.id),
+          supabase
+            .from("contacts")
+            .select("id", { count: "exact", head: true })
+            .eq("owner_id", user.id)
+            .gte("created_at", weekAgo),
           countBranches(supabase, user.id),
         ]);
 
@@ -510,7 +533,8 @@ function OwnerHomePage() {
         setTapCount(c.tap_count || 0);
       }
       if (reviewRes.data) setReviews(reviewRes.data as unknown as Review[]);
-      setReviewCount(reviewCountRes.count || 0);
+      setContactCount(contactCountRes.count || 0);
+      setNewContactCount(newContactRes.count || 0);
       if (employeeRes.data) setEmployees(employeeRes.data as unknown as Employee[]);
       setBranchCount(branchTotal);
 
@@ -629,9 +653,15 @@ function OwnerHomePage() {
       {/* Stats grid */}
       <div className="grid grid-cols-2 gap-3">
         <StatCard icon={CreditCard} label="Card Taps" value={tapCount} />
-        <StatCard icon={Star} label="Reviews" value={reviewCount} />
+        <StatCard
+          icon={UserPlus}
+          label="Contacts"
+          value={contactCount}
+          hint={newContactCount > 0 ? `+${newContactCount} this week` : "Shared on your cards"}
+          href="/dashboard/saved?tab=contacts"
+        />
         <StatCard icon={Users} label="Team" value={employees.length} />
-        <StatCard icon={UserPlus} label="Connections" value={connections.length} />
+        <StatCard icon={Bookmark} label="Saved cards" value={connections.length} href="/dashboard/saved" />
       </div>
 
       {/* Card validity & Account Status */}
