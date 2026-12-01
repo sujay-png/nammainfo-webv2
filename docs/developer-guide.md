@@ -501,11 +501,13 @@ When someone opens a card, the card owner (or the employee whose card it is) get
 
 ### When the popup shows
 
-- **Signed-in Namma Info user:** no form. Their details are shared silently from their profile.
-- **Visitor who filled it once before on this phone:** no form. Shared silently from `localStorage` (`nammainfo:visitorDetails`), with a short "shared" note.
-- **The business's own owner or team:** nothing is recorded (the database function ignores them).
-- **Skipped once:** not shown again in this browser session.
-- Otherwise the form shows. Submitting closes it instantly; the save runs in the background.
+The form shows on **every** tap / page open (once per browser tab). Before 1 Dec 2026, signed-in users and repeat visitors were shared silently with no form, so on any phone that had used it once the popup seemed broken.
+
+- **Signed-in Namma Info user:** the form is pre-filled from their profile (name, phone or email); the button reads **Share my details**.
+- **Visitor who filled it before on this phone:** pre-filled from `localStorage` (`nammainfo:visitorDetails`).
+- **The business's own owner or team member:** no form (the client checks `user.id === ownerId` or an `employees` row with their `user_id`; `submit_contact()` also ignores them).
+- **Skipped:** not shown again in this browser tab (`sessionStorage`, key per card).
+- Submitting closes it instantly; the save runs in the background.
 
 ### Business-card photos: why it's built this way
 

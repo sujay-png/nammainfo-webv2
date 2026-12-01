@@ -512,9 +512,11 @@ export default function UserManualContent() {
       <Section id="visitors" num={6} title="When someone opens your card">
         <Sub id="visitor-details" title="Visitors share their details">
           <p>
-            The first time someone opens your page, a small box asks them to <strong>share their contact details</strong>, so you can save
-            their number and get back to them. They can type their name and mobile number (or email), scan their business card, or tap{" "}
-            <strong>Skip</strong>. They are asked only once on that phone. Signed-in Namma Info users share their details without the box.
+            Every time someone taps or scans your card, a small box asks them to <strong>share their contact details</strong>, so you can
+            save their number and get back to them. They can type their name and mobile number (or email), scan their business card, or tap{" "}
+            <strong>Skip</strong>. If they shared before on that phone, or are signed in to Namma Info, the box is already filled in: they just
+            tap <strong>Share my details</strong>. After <strong>Skip</strong> it isn&apos;t shown again until they open your card in a new tab.
+            You and your team don&apos;t see the box on your own cards.
           </p>
           <Screens shots={[{ src: img("visitor-popup"), title: "Share your contact details", caption: "Name and number, or scan a business card." }]} />
         </Sub>

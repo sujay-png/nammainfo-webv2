@@ -19,10 +19,14 @@ import {
  * "Share your name and number". The details land in the card owner's
  * (or employee's) Contacts tab.
  *
- * - Signed-in Namma Info users: shared silently from their profile. No form.
- * - Visitors who already filled it once on this phone: shared silently,
- *   with a small note. No form again.
- * - The card's own business (owner / team): nothing happens.
+ * Shows on every tap / scan of a card (once per browser tab, unless skipped):
+ * - Signed-in Namma Info users: the form is filled in from their profile,
+ *   so sharing is one tap.
+ * - Visitors who filled it before on this phone: filled in from last time.
+ * - New visitors: empty form.
+ * - The card's own business (owner / team): nothing is shown.
+ * (Before 1 Dec 2026 the first two were shared silently with no form, so
+ * the popup seemed to never appear on phones that had used it once.)
  *
  * Optional: "Scan your business card" opens the camera for the front, then
  * the back. As soon as the back photo is taken the visitor goes straight to
@@ -110,6 +114,7 @@ export default function VisitorDetailsGate({
   const [email, setEmail] = useState("");
   const [useEmail, setUseEmail] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prefilled, setPrefilled] = useState(false);
 
   // Business card photos (optional)
   const [cardStep, setCardStep] = useState<"none" | "back">("none");
@@ -126,39 +131,45 @@ export default function VisitorDetailsGate({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const source = new URLSearchParams(window.location.search).get("src") || "card";
       const user = await getCurrentUser();
       if (cancelled) return;
 
+      let known: Details | null = null;
       if (user) {
         if (user.id === ownerId) return setMode("none");
-        // Signed-in user: share what we already know, no form.
-        const { data } = await createClient()
-          .from("profiles")
-          .select("owner_name, business_name, phone, email")
-          .eq("id", user.id)
-          .maybeSingle();
+        const supabase = createClient();
+        const [{ data }, { data: staff }] = await Promise.all([
+          supabase.from("profiles").select("owner_name, business_name, phone, email").eq("id", user.id).maybeSingle(),
+          // The business's own team members looking at their cards: nothing to share.
+          supabase.from("employees").select("id").eq("owner_id", ownerId).eq("user_id", user.id).limit(1),
+        ]);
+        if (cancelled) return;
+        if (staff && staff.length) return setMode("none");
         const p = (data ?? {}) as { owner_name?: string | null; business_name?: string | null; phone?: string | null; email?: string | null };
         const meta = (user.user_metadata ?? {}) as { name?: string };
-        const d: Details = {
+        known = {
           name: p.owner_name || meta.name || p.business_name || (user.email ?? "").split("@")[0],
           phone: p.phone ?? undefined,
           email: p.email || user.email || undefined,
         };
-        if (d.name) submit({ ownerId, employeeId, branchId }, d, source); // server ignores the business's own team
-        return setMode("none");
+      } else {
+        known = readDetails();
       }
 
-      const saved = readDetails();
-      if (saved) {
-        submit({ ownerId, employeeId, branchId }, saved, source);
-        setMode("shared");
-        setTimeout(() => !cancelled && setMode("none"), 3000);
-        return;
-      }
       try {
         if (sessionStorage.getItem(skipKey)) return setMode("none");
       } catch {}
+      if (known?.name) {
+        setName(known.name);
+        if (known.phone) {
+          setPhone(known.phone.replace(/^\+?91(?=\d{10}$)/, ""));
+          setUseEmail(false);
+        } else if (known.email) {
+          setEmail(known.email);
+          setUseEmail(true);
+        }
+        setPrefilled(!!(known.phone || known.email));
+      }
       setMode("form");
     })();
     return () => {
@@ -341,12 +352,17 @@ export default function VisitorDetailsGate({
           <p className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
             So {first} can save your {useEmail ? "email" : "number"} and get back to you.
           </p>
+          {prefilled && (
+            <p className="mt-2 rounded-md bg-[var(--muted)] px-2.5 py-1.5 text-xs text-[var(--muted-foreground)]">
+              Filled in from last time. Check it and tap <b className="text-[var(--foreground)]">Share my details</b>.
+            </p>
+          )}
 
           <div className="mt-4 space-y-3.5">
             <label className="block">
               <span className={ui.label}>Name</span>
               <input
-                autoFocus
+                autoFocus={!prefilled}
                 autoComplete="name"
                 placeholder="Your full name"
                 value={name}
@@ -473,7 +489,7 @@ export default function VisitorDetailsGate({
           {error && <p className={ui.error}>{error}</p>}
 
           <button type="submit" className={`${ui.primary} mt-5`}>
-            Continue
+            {prefilled ? "Share my details" : "Continue"}
           </button>
 
           <div className="mt-3 flex items-center justify-between gap-3">
