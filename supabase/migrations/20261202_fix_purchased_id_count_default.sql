@@ -3,11 +3,11 @@
 ALTER TABLE public.profiles
   ALTER COLUMN purchased_id_count SET DEFAULT 0;
 
--- Reset the phantom default slot on existing Free accounts that have not added
--- any employees, branches, or team_addon orders yet.
+-- Reset the phantom default slot on existing Free or Pro accounts that have not
+-- added any employees, branches, or team_addon orders yet.
 UPDATE public.profiles p
 SET purchased_id_count = 0
-WHERE p.subscription_plan = 'free'
+WHERE p.subscription_plan IN ('free', 'pro')
   AND p.purchased_id_count = 1
   AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.owner_id = p.id)
   AND NOT EXISTS (SELECT 1 FROM public.branches b WHERE b.owner_id = p.id)
