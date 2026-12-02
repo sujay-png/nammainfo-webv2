@@ -134,9 +134,18 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
 
   if (orderType === "pro_initial") {
     const expires = new Date(now.getTime() + YEAR_MS).toISOString();
+    const [{ count: empCount }, { count: branchCount }, { data: addonOrders }] = await Promise.all([
+      admin.from("employees").select("id", { count: "exact", head: true }).eq("owner_id", userId),
+      admin.from("branches").select("id", { count: "exact", head: true }).eq("owner_id", userId),
+      admin.from("orders").select("card_quantity").eq("profile_id", userId).eq("order_type", "team_addon"),
+    ]);
+    const usedTeamSlots = (empCount || 0) + (branchCount || 0);
+    const paidTeamSlots = (addonOrders || []).reduce((sum, r: any) => sum + Number(r.card_quantity || 0), 0);
+
     const upgrade: Record<string, unknown> = {
       subscription_plan: "pro",
       primary_card_count: Math.max(1, cardQuantity),
+      purchased_id_count: Math.max(usedTeamSlots, paidTeamSlots),
       subscription_started_at: now.toISOString(),
       membership_expires_at: expires,
       is_member: true,
