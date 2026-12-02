@@ -14,7 +14,11 @@ import {
   resolveEmployeePartnerStatus,
   resolveOwner,
 } from "@/features/branches/services/public-pages.service";
-import { buildEmployeeReferralRef } from "@/lib/affiliate/requests";
+import {
+  buildEmployeeReferralRef,
+  buildPartnerRefSuffix,
+  parsePartnerRefSegment,
+} from "@/lib/affiliate/requests";
 
 /**
  * /<business>/<x> is either a BRANCH (nammainfo.in/abc/mangaluru) or a
@@ -54,7 +58,20 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   }
 
   const emp = await findEmployee(owner.id, seg);
-  if (!emp) return { title: "Not Found" };
+  if (!emp) {
+    const { baseSlug, refTag } = parsePartnerRefSegment(seg);
+    if (refTag) {
+      const refEmp = await findEmployee(owner.id, baseSlug);
+      const empUserId = (refEmp as any)?.user_id as string | null | undefined;
+      if (refEmp && empUserId && refTag.toLowerCase() === buildPartnerRefSuffix(empUserId)) {
+        return {
+          title: `Create your Namma Info card · Invited by ${refEmp.name}`,
+          description: `Join Namma Info via ${refEmp.name} (${business}).`,
+        };
+      }
+    }
+    return { title: "Not Found" };
+  }
   return {
     title: `${emp.name} · ${business}`,
     description: `${emp.designation} at ${business}`,
@@ -93,7 +110,27 @@ export default async function BranchOrEmployeePage({ params }: { params: Params 
   }
 
   // ---- Team member -------------------------------------------------
-  if (!employee) notFound();
+  if (!employee) {
+    const { baseSlug, refTag } = parsePartnerRefSegment(seg);
+    if (refTag) {
+      const refEmp = await findEmployee(owner.id, baseSlug);
+      const empUserId = (refEmp as any)?.user_id as string | null | undefined;
+      if (refEmp && empUserId && refTag.toLowerCase() === buildPartnerRefSuffix(empUserId)) {
+        const refEmpIsPartner = await resolveEmployeePartnerStatus(empUserId);
+        if (refEmpIsPartner) {
+          const refToken = buildEmployeeReferralRef({
+            employeeId: refEmp.id,
+            employeeIsPartner: true,
+            ownerHandle: handle,
+          });
+          if (refToken) {
+            redirect(`/signup?ref=${encodeURIComponent(refToken)}`);
+          }
+        }
+      }
+    }
+    notFound();
+  }
 
   const ownBranch = employee.branch_id ? branches.find((b) => b.id === employee.branch_id) : null;
   if (ownBranch) redirect(employeePath(handle, employee.slug, ownBranch.slug));

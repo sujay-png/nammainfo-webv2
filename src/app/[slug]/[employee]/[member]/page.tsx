@@ -13,7 +13,11 @@ import {
   resolveEmployeePartnerStatus,
   resolveOwner,
 } from "@/features/branches/services/public-pages.service";
-import { buildEmployeeReferralRef } from "@/lib/affiliate/requests";
+import {
+  buildEmployeeReferralRef,
+  buildPartnerRefSuffix,
+  parsePartnerRefSegment,
+} from "@/lib/affiliate/requests";
 
 /**
  * /<business>/<branch>/<member>: a team member of a branch, e.g.
@@ -36,7 +40,20 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   if (!result) return { title: "Not Found" };
   const owner = result.profile;
   const [branch, emp] = await Promise.all([findBranch(owner.id, branchSlug), findEmployee(owner.id, member)]);
-  if (!emp) return { title: "Not Found" };
+  if (!emp) {
+    const { baseSlug, refTag } = parsePartnerRefSegment(member);
+    if (refTag) {
+      const refEmp = await findEmployee(owner.id, baseSlug);
+      const empUserId = (refEmp as any)?.user_id as string | null | undefined;
+      if (refEmp && empUserId && refTag.toLowerCase() === buildPartnerRefSuffix(empUserId)) {
+        return {
+          title: `Create your Namma Info card · Invited by ${refEmp.name}`,
+          description: `Join Namma Info via ${refEmp.name}.`,
+        };
+      }
+    }
+    return { title: "Not Found" };
+  }
   const business = owner.business_name ?? "Namma Info";
   const where = branch ? `${business}, ${branch.name}` : business;
   return {
@@ -57,7 +74,27 @@ export default async function BranchMemberPage({ params }: { params: Params }) {
     findEmployee(owner.id, member),
     getBranches(owner.id),
   ]);
-  if (!employee) notFound();
+  if (!employee) {
+    const { baseSlug, refTag } = parsePartnerRefSegment(member);
+    if (refTag) {
+      const refEmp = await findEmployee(owner.id, baseSlug);
+      const empUserId = (refEmp as any)?.user_id as string | null | undefined;
+      if (refEmp && empUserId && refTag.toLowerCase() === buildPartnerRefSuffix(empUserId)) {
+        const refEmpIsPartner = await resolveEmployeePartnerStatus(empUserId);
+        if (refEmpIsPartner) {
+          const refToken = buildEmployeeReferralRef({
+            employeeId: refEmp.id,
+            employeeIsPartner: true,
+            ownerHandle: handle,
+          });
+          if (refToken) {
+            redirect(`/signup?ref=${encodeURIComponent(refToken)}`);
+          }
+        }
+      }
+    }
+    notFound();
+  }
 
   // Not (or no longer) in this branch → their current link.
   if (!branch || employee.branch_id !== branch.id) {

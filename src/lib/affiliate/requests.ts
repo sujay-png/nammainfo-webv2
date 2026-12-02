@@ -115,6 +115,30 @@ export function buildEmployeeReferralRef(params: {
 }
 
 /**
+ * Deterministic short unique suffix appended to a Partner's referral signup URL,
+ * e.g. `nammainfo.in/akshara/raees-refa1b2` → redirects cleanly to `/signup?ref=...`.
+ */
+export function buildPartnerRefSuffix(partnerUserId: string): string {
+  const clean = (partnerUserId || "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return `ref${clean.slice(0, 4) || "01"}`;
+}
+
+/**
+ * Parse a URL segment ending in `-ref<tag>` (e.g. `raees-ref01` or `raees-refa1b2`).
+ */
+export function parsePartnerRefSegment(segment: string): {
+  baseSlug: string;
+  refTag: string | null;
+} {
+  const trimmed = (segment || "").trim();
+  const match = trimmed.match(/^(.*?)-(ref[a-z0-9]{2,8})$/i);
+  if (!match || !match[1]) {
+    return { baseSlug: trimmed, refTag: null };
+  }
+  return { baseSlug: match[1], refTag: match[2].toLowerCase() };
+}
+
+/**
  * Build target URL for the 1-click Partner Console quick link.
  */
 export function getPartnerQuickDestination(params: {

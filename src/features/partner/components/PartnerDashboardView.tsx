@@ -51,6 +51,7 @@ import {
   getCouponRewardAmount,
   type CouponDiscountTier,
 } from "@/lib/coupons/tiers";
+import { buildPartnerRefSuffix } from "@/lib/affiliate/requests";
 
 export interface ReferralUser {
   id: string;
@@ -726,7 +727,16 @@ export function PartnerDashboardView() {
     partnerProfile?.slug ||
     partnerProfile?.username ||
     "";
-  const publicReferralLink = partnerSlug ? `https://nammainfo.in/${partnerSlug}` : "https://nammainfo.in";
+  const partnerRefPath =
+    partnerProfile?.referralLinkPath ||
+    (partnerSlug && partnerProfile?.id
+      ? `${partnerSlug}-${buildPartnerRefSuffix(partnerProfile.id)}`
+      : "");
+  const publicReferralLink = partnerRefPath
+    ? `https://nammainfo.in/${partnerRefPath}`
+    : partnerProfile?.id
+    ? `https://nammainfo.in/signup?ref=${encodeURIComponent(partnerProfile.id)}`
+    : "https://nammainfo.in/signup";
   const isPartnerSubdomain =
     typeof window !== "undefined" &&
     (window.location.hostname.startsWith("partner.") ||
@@ -1652,7 +1662,7 @@ export function PartnerDashboardView() {
                 <FluidBlobs />
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted-foreground)]">
-                    Your profile link
+                    Your referral signup link
                   </span>
                   <span className="inline-flex h-5 items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 font-mono text-[9.5px] font-semibold uppercase text-[var(--muted-foreground)]">
                     <Lock size={10} />
@@ -1660,7 +1670,7 @@ export function PartnerDashboardView() {
                   </span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
-                  Direct sign-ups through this link earn you the{" "}
+                  Unique signup link tied to your URL. Customers who sign up through this link earn you the{" "}
                   <b className="font-semibold text-[var(--foreground)]">full ₹1,000</b>.
                 </p>
                 <div className="mt-3 flex h-[42px] items-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] pl-3 pr-1.5">
@@ -1936,14 +1946,14 @@ export function PartnerDashboardView() {
                 </div>
               </div>
 
-              {/* Direct Profile Link Card (Locked — Non-Editable) */}
+              {/* Direct Referral Signup Link Card (Locked — Non-Editable) */}
               <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 md:p-6 shadow-xs space-y-4">
                 <div>
                   <h3 className="font-headline text-sm font-bold text-[var(--foreground)]">
-                    Your Namma Info Profile Link
+                    Your Namma Info Referral Signup Link
                   </h3>
                   <p className="text-xs text-[var(--muted-foreground)] mt-0.5 leading-relaxed">
-                    Locked to your own Namma Info profile. When someone taps your card or opens this profile link and clicks <em>&quot;Create your own Namma Info profile&quot;</em>, they are automatically credited under your referrals.
+                    Unique locked signup link based on your URL. Anyone who signs up through this link is automatically credited under your referrals (full ₹1,000 without coupon, or split if they apply one of your coupons).
                   </p>
                 </div>
 
@@ -1968,14 +1978,14 @@ export function PartnerDashboardView() {
                       {copiedLink ? <Check size={13} /> : <Copy size={13} />}
                       <span>{copiedLink ? "Copied" : "Copy Link"}</span>
                     </button>
-                    {partnerSlug && (
+                    {partnerRefPath && (
                       <a
                         href={publicReferralLink}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--background)] p-2 text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors"
-                        title="Open your public profile"
-                        aria-label="Open your public profile"
+                        title="Open referral signup link"
+                        aria-label="Open referral signup link"
                       >
                         <ExternalLink size={13} />
                       </a>

@@ -6,8 +6,10 @@ import {
   loadPageData,
   membershipGate,
   publicHandle,
+  resolveEmployeePartnerStatus,
   resolveOwner,
 } from "@/features/branches/services/public-pages.service";
+import { buildPartnerRefSuffix, parsePartnerRefSegment } from "@/lib/affiliate/requests";
 
 // ISR: revalidate every 30 seconds so edits appear quickly
 // while repeat visitors get a cached page instantly
@@ -30,7 +32,20 @@ export async function generateMetadata({
   const { slug } = await params;
   const clean = sanitizeSlug(slug);
   const result = await resolveOwner(clean);
-  if (!result) return { title: "Card not found" };
+  if (!result) {
+    const { baseSlug, refTag } = parsePartnerRefSegment(clean);
+    if (refTag) {
+      const refOwner = await resolveOwner(baseSlug);
+      if (refOwner && refTag.toLowerCase() === buildPartnerRefSuffix(refOwner.profile.id)) {
+        const who = refOwner.profile.business_name || refOwner.profile.owner_name || "Namma Info";
+        return {
+          title: `Create your Namma Info card · Invited by ${who}`,
+          description: "Claim your Namma Info digital business card.",
+        };
+      }
+    }
+    return { title: "Card not found" };
+  }
 
   const { profile } = result;
   const title = [profile.owner_name, profile.business_name].filter(Boolean).join(" · ");
@@ -56,7 +71,19 @@ export default async function SlugPage({
     redirect(`/${clean}`);
   }
   const result = await resolveOwner(clean);
-  if (!result) notFound();
+  if (!result) {
+    const { baseSlug, refTag } = parsePartnerRefSegment(clean);
+    if (refTag) {
+      const refOwner = await resolveOwner(baseSlug);
+      if (refOwner && refTag.toLowerCase() === buildPartnerRefSuffix(refOwner.profile.id)) {
+        const isPartner = await resolveEmployeePartnerStatus(refOwner.profile.id);
+        if (isPartner) {
+          redirect(`/signup?ref=${encodeURIComponent(publicHandle(refOwner.profile, baseSlug))}`);
+        }
+      }
+    }
+    notFound();
+  }
 
   const { profile } = result;
 

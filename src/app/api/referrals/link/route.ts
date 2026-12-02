@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createAdminClient } from "@/supabase/admin";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import { parsePartnerRefSegment } from "@/lib/affiliate/requests";
 import {
   getCouponRewardAmount,
   parseDiscountFromCouponCode,
@@ -34,11 +35,21 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const rawRef = (body.ref || "").trim();
+    const incomingRef = (body.ref || "").trim();
 
-    if (!rawRef) {
+    if (!incomingRef) {
       return NextResponse.json({ success: false, message: "No ref provided" });
     }
+
+    // If someone passed a `-ref<tag>` signup URL path directly as `ref`, strip the suffix on the last segment.
+    const refParts = incomingRef.split("/").filter(Boolean);
+    const rawRef =
+      refParts.length > 0
+        ? [
+            ...refParts.slice(0, -1),
+            parsePartnerRefSegment(refParts[refParts.length - 1]).baseSlug,
+          ].join("/")
+        : incomingRef;
 
     const admin = createAdminClient();
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
+import { buildPartnerRefSuffix } from "@/lib/affiliate/requests";
 
 export const dynamic = "force-dynamic";
 
@@ -280,6 +281,9 @@ export async function GET(request: Request) {
         slug: managerProfile.slug || null,
         username: managerProfile.username || null,
         publicSlug: managerPublicSlug || null,
+        referralLinkPath: managerPublicSlug
+          ? `${managerPublicSlug}-${buildPartnerRefSuffix(managerProfile.id)}`
+          : null,
         isEmployeePartner,
       },
     });

@@ -2,10 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildEmployeeReferralRef,
+  buildPartnerRefSuffix,
   canSubmitAffiliateRequest,
   getPartnerQuickDestination,
   isActivePartnerAccount,
   normalizeAffiliateStatus,
+  parsePartnerRefSegment,
   resolveAffiliateDecisionTransition,
 } from "../../src/lib/affiliate/requests";
 
@@ -86,5 +88,22 @@ describe("Affiliate Program Request & Employee Partner Rules", () => {
     assert.equal(isActivePartnerAccount({ is_partner: true, role: "employee" }), true);
     assert.equal(isActivePartnerAccount({ is_campaign_manager: true, role: "user" }), true);
     assert.equal(isActivePartnerAccount({ is_partner: false, role: "user" }), false);
+  });
+
+  it("builds deterministic partner -ref tags and parses referral segments cleanly", () => {
+    const suffix = buildPartnerRefSuffix("a7f319bc-1111-2222-3333-444455556666");
+    assert.equal(suffix, "refa7f3");
+    assert.deepEqual(parsePartnerRefSegment(`raees-${suffix}`), {
+      baseSlug: "raees",
+      refTag: "refa7f3",
+    });
+    assert.deepEqual(parsePartnerRefSegment("raees-ref01"), {
+      baseSlug: "raees",
+      refTag: "ref01",
+    });
+    assert.deepEqual(parsePartnerRefSegment("raees"), {
+      baseSlug: "raees",
+      refTag: null,
+    });
   });
 });
