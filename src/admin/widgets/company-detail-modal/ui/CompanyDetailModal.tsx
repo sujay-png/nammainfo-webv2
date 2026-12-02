@@ -121,7 +121,7 @@ export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
   // Instantly initialize form values & details from company props (0ms wait)
   useEffect(() => {
     if (company && isOpen) {
-      if (initialTab) {
+      if (initialTab && !(isReadOnlySubscription && initialTab === "subscription")) {
         setActiveTab(initialTab);
       } else if (company.subscriptionPlan === "free") {
         setActiveTab("overview");
@@ -299,6 +299,7 @@ Eagerly waiting for your response.`;
 
   // Direct Save Company Plan & Dates
   const handleSaveCompanyPlan = async () => {
+    if (isReadOnlySubscription) return;
     const finalExpiry = editPlan === "free"
       ? null
       : editExpiryDate
@@ -379,6 +380,7 @@ Eagerly waiting for your response.`;
 
   // Individual employee plan toggle (Free Plan vs Pro Plan vs Free Trial)
   const handleEmployeePlanChange = async (employeeId: string, newPlan: "pro" | "trial" | "free") => {
+    if (isReadOnlySubscription) return;
     if (newPlan !== "free" && current.subscriptionPlan === "free") {
       alert("This company is currently on the Free Plan. Please upgrade the company to Pro Plan or Free Trial first in the 'Subscription & Validity' tab before assigning card plans to team members.");
       return;
@@ -759,7 +761,7 @@ Eagerly waiting for your response.`;
                     </p>
                   </div>
 
-                  {!readOnly && (
+                  {!isReadOnlySubscription && (
                     <div className="pt-1">
                       <Button
                         type="button"
@@ -1108,7 +1110,7 @@ Eagerly waiting for your response.`;
                           ? "Subscription Expired"
                           : validity.label}
                       </span>
-                      {!readOnly && (
+                      {!isReadOnlySubscription && (
                         <button
                           type="button"
                           onClick={() => setActiveTab("subscription")}
@@ -1125,7 +1127,7 @@ Eagerly waiting for your response.`;
           )}
 
           {/* Tab 2: Subscription & Validity Settings */}
-          {activeTab === "subscription" && (
+          {activeTab === "subscription" && !isReadOnlySubscription && (
             <div className="space-y-4">
               <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 space-y-4">
                 <div>
@@ -1325,7 +1327,7 @@ Eagerly waiting for your response.`;
                           </div>
 
                           <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border)] shrink-0">
-                            {readOnly ? (
+                            {isReadOnlySubscription ? (
                               <span className="px-2 py-0.5 rounded-[4px] border border-[var(--border)] bg-[var(--accent)] font-mono text-[10px] font-semibold text-[var(--foreground)]">
                                 {emp.plan === "trial"
                                   ? "Free Trial"
