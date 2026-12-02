@@ -1953,7 +1953,7 @@ export function PartnerDashboardView() {
                     Your Namma Info Referral Signup Link
                   </h3>
                   <p className="text-xs text-[var(--muted-foreground)] mt-0.5 leading-relaxed">
-                    Unique locked signup link based on your URL. Anyone who signs up through this link is automatically credited under your referrals (full ₹1,000 without coupon, or split if they apply one of your coupons).
+                    Unique locked signup link based on your URL. Anyone who signs up through this link is automatically credited under your referrals.
                   </p>
                 </div>
 
