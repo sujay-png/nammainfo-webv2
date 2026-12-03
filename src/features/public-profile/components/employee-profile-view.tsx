@@ -1,6 +1,7 @@
 "use client";
 
 import VisitorDetailsGate from "@/features/contacts/components/visitor-details-popup";
+import AutoSaveCard from "@/features/saved-cards/components/auto-save-card";
 import { useState, useMemo, useEffect } from "react";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 import Image from "next/image";
@@ -116,6 +117,19 @@ export default function EmployeeProfileView({
         personName={employee.name}
         businessName={owner.business_name || owner.owner_name || "this business"}
         avatarUrl={employee.avatar_url}
+      />
+      {/* Signed-in visitors get the business's card in their Saved cards. */}
+      <AutoSaveCard
+        card={{
+          id: owner.id,
+          owner_name: owner.owner_name,
+          business_name: owner.business_name,
+          job_title: owner.job_title,
+          logo_url: owner.logo_url,
+          avatar_url: owner.avatar_url,
+          username: owner.username,
+          slug: owner.slug ?? null,
+        }}
       />
       {/* ===== Hero — Cover + Avatar (exact same layout as company profile) ===== */}
       <div className="relative">

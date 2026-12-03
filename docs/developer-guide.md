@@ -188,7 +188,7 @@ Login is Supabase Auth with email and password. The session lives in cookies (vi
 
 1. `src/components/auth/signup-and-signin-page.tsx` asks for email, **mobile number** and password, then calls `supabase.auth.signUp()` with the number in `options.data.phone` (account metadata). Email links point at `getSiteUrl()` (`src/lib/site-url.ts`), which always returns nammainfo.in, never a Vercel preview.
 2. In the database, the `on_auth_user_created` trigger runs `handle_new_user()`. It creates a `profiles` row (copying the sign-up `phone` into `profiles.phone` since migration `20261104`) and a `cards` row with a starter slug like `user1a2b3c4d`. Slugs must match `^[a-z0-9]{4,32}$`; the function retries if one is taken.
-3. The user lands on `/onboarding` (`src/features/onboarding/components/onboarding-wizard.tsx`). The 3 steps update `profiles` and set `cards.public_slug` to the chosen username. Step 2 is pre-filled with the sign-up number and won't continue without a valid one.
+3. The user lands on `/onboarding` (`src/features/onboarding/components/onboarding-wizard.tsx`). The 3 steps update `profiles` and set `cards.public_slug` to the chosen username. Step 2 is pre-filled with the sign-up number and won't continue without a valid one. Step 3 ("Claim your URL") shows `nammainfo.in/` in a read-only box (not focusable) next to a separate username box.
 
 Errors are turned into plain messages by `friendlyAuthError()` in the same file (can't connect, wrong password, unconfirmed email, rate limits).
 
@@ -501,12 +501,14 @@ When someone opens a card, the card owner (or the employee whose card it is) get
 
 ### When the popup shows
 
-The form shows on **every** tap / page open (once per browser tab). Before 1 Dec 2026, signed-in users and repeat visitors were shared silently with no form, so on any phone that had used it once the popup seemed broken.
+Remembered **per card** (`employeeId`, else `branch:<id>`, else `ownerId`) in `localStorage`:
 
-- **Signed-in Namma Info user:** the form is pre-filled from their profile (name, phone or email); the button reads **Share my details**.
-- **Visitor who filled it before on this phone:** pre-filled from `localStorage` (`nammainfo:visitorDetails`).
+- **New to this card:** the form. Pre-filled from `nammainfo:visitorDetails` if they shared with another card on this phone (button: **Share my details**).
+- **Already shared with this card** (`nammainfo:visitorSharedWith`): no form; `submit_contact()` runs again quietly (counts the visit) with a short "shared" note.
+- **Skipped** (`nammainfo:visitorSkipped`): not asked again for 7 days.
+- **Signed-in Namma Info user (both people have Namma Info):** no form. Their profile details are sent with `submit_contact()` and `AutoSaveCard` saves the card (owner's profile) to their Saved cards. `employee-profile-view.tsx` renders `AutoSaveCard` too.
 - **The business's own owner or team member:** no form (the client checks `user.id === ownerId` or an `employees` row with their `user_id`; `submit_contact()` also ignores them).
-- **Skipped:** not shown again in this browser tab (`sessionStorage`, key per card).
+- Both maps keep the newest 200 cards. The **Share your details** button on a page always opens the form (`forceOpen`).
 - Submitting closes it instantly; the save runs in the background.
 
 ### Business-card photos: why it's built this way
@@ -549,7 +551,7 @@ where owner_id = p_owner_id
 | Note autosave | `src/features/saved-cards/hooks/use-note-autosave.ts` | Debounced save (900 ms), save on blur / close / unmount / `pagehide` / `visibilitychange`, one save at a time, status for the UI |
 | Card photos API | `src/app/api/contacts/[id]/photos/route.ts` | Owner or the member whose card it was; JPEG/WebP only, ≤ 500 KB; deletes the replaced photo |
 
-- **Owners see team contacts by default.** The People filter starts at `all` (it used to start at "me", which hid contacts from team members' cards). The team list includes members without a login.
+- **People filter defaults per tab.** Contacts start at `all` (owners see team members' contacts; it used to start at "me", which hid them). Saved cards start at `me` ("Saved by me"). Each tab keeps its own value (`whoCards` / `whoPeople`); Clear goes back to that tab's default. The team list includes members without a login.
 - **Saving a contact** goes through `update_contact_fields()`. If the function is missing (`PGRST202`, migration not run) it falls back to a direct update, which works for owners only. A failed save shows "Couldn't save. Tap to retry" on the note and a banner on the list; `updateContact()` returns `false`.
 - **Label groups** live in `profiles.contact_label_groups` of the business owner (jsonb `[{id, name, labels[]}]`). Staff read the owner's row. Renaming a label also renames it inside groups.
 - **Card photos from the contact sheet:** two hidden inputs per side, one with `capture="environment"` (camera) and one without (gallery/files). `compressCardPhoto()` makes a ~150 KB WebP (JPEG on old Safari) before the POST, so phone photos never hit the bucket's 500 KB / JPEG+WebP limits.

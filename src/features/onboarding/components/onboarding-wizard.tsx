@@ -400,11 +400,23 @@ export default function OnboardingPage() {
 
             <div className="space-y-3">
               <div>
-                <div className="flex items-center rounded-2xl border border-ink-200 bg-white transition focus-within:border-ink-400 focus-within:ring-1 focus-within:ring-ink-400">
-                  <span className="pl-4 text-sm text-ink-300">
-                    nammainfo.in/
-                  </span>
+                <label htmlFor="onboarding-username" className="mb-1.5 block px-1 text-xs font-medium text-ink-600">
+                  Your link
+                </label>
+                {/* Fixed part and the part they type are two separate boxes. */}
+                <div className="flex items-stretch gap-2">
                   <input
+                    value="nammainfo.in/"
+                    readOnly
+                    tabIndex={-1}
+                    aria-label="Fixed part of your link"
+                    className="w-[8.5rem] shrink-0 cursor-default select-none rounded-2xl border border-ink-200 bg-ink-50 px-3 py-3.5 text-sm font-medium text-ink-500 outline-none"
+                  />
+                  <input
+                    id="onboarding-username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={form.username}
                     onChange={(e) =>
                       updateField(
@@ -415,7 +427,7 @@ export default function OnboardingPage() {
                       )
                     }
                     placeholder="yourname"
-                    className="w-full rounded-r-2xl bg-transparent py-3.5 pr-4 text-sm outline-none placeholder:text-ink-300"
+                    className="min-w-0 flex-1 rounded-2xl border border-ink-200 bg-white px-4 py-3.5 text-sm outline-none transition placeholder:text-ink-300 focus:border-ink-400 focus:ring-1 focus:ring-ink-400"
                   />
                 </div>
                 {form.username && form.username.length >= 3 && (

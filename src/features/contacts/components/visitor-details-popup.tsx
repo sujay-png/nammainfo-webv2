@@ -19,14 +19,15 @@ import {
  * "Share your name and number". The details land in the card owner's
  * (or employee's) Contacts tab.
  *
- * Shows on every tap / scan of a card (once per browser tab, unless skipped):
- * - Signed-in Namma Info users: the form is filled in from their profile,
- *   so sharing is one tap.
- * - Visitors who filled it before on this phone: filled in from last time.
- * - New visitors: empty form.
+ * When it shows (per card = per business, branch or team member):
+ * - New visitor to this card: the form (pre-filled if they shared with
+ *   another card on this phone before, so it's one tap).
+ * - Already shared with this card on this phone: no form. Shared again
+ *   quietly (counts the visit) with a small "shared" note.
+ * - Skipped this card: not asked again for 7 days.
+ * - Signed-in Namma Info users (both people have Namma Info): no popup.
+ *   Their profile details are shared and the card lands in their Saved cards.
  * - The card's own business (owner / team): nothing is shown.
- * (Before 1 Dec 2026 the first two were shared silently with no form, so
- * the popup seemed to never appear on phones that had used it once.)
  *
  * Optional: "Scan your business card" opens the camera for the front, then
  * the back. As soon as the back photo is taken the visitor goes straight to
@@ -34,6 +35,28 @@ import {
  * background. With a card photo, typing a name/number becomes optional.
  */
 const DETAILS_KEY = "nammainfo:visitorDetails";
+/** Cards this phone already shared with / skipped: { "<card key>": timestamp }. */
+const SHARED_KEY = "nammainfo:visitorSharedWith";
+const SKIPPED_KEY = "nammainfo:visitorSkipped";
+const SKIP_DAYS = 7;
+
+function readMap(key: string): Record<string, number> {
+  try {
+    const m = JSON.parse(localStorage.getItem(key) || "{}");
+    return m && typeof m === "object" && !Array.isArray(m) ? (m as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+function markCard(key: string, card: string) {
+  try {
+    const m = readMap(key);
+    m[card] = Date.now();
+    // Keep the newest 200 cards so the list never grows without limit.
+    const trimmed = Object.fromEntries(Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 200));
+    localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch {}
+}
 
 interface Details {
   name: string;
@@ -125,7 +148,8 @@ export default function VisitorDetailsGate({
   const frontJobRef = useRef<Promise<string | null> | null>(null);
   useEffect(() => () => { if (frontPreview) URL.revokeObjectURL(frontPreview); }, [frontPreview]);
 
-  const skipKey = `nammainfo:visitorSkip:${employeeId ?? ownerId}`;
+  // One entry per card: a team member's card, a branch page or the main page.
+  const cardKey = employeeId ?? (branchId ? `branch:${branchId}` : ownerId);
   const first = personName.split(" ")[0] || personName;
 
   useEffect(() => {
@@ -147,18 +171,35 @@ export default function VisitorDetailsGate({
         if (staff && staff.length) return setMode("none");
         const p = (data ?? {}) as { owner_name?: string | null; business_name?: string | null; phone?: string | null; email?: string | null };
         const meta = (user.user_metadata ?? {}) as { name?: string };
-        known = {
+        const d: Details = {
           name: p.owner_name || meta.name || p.business_name || (user.email ?? "").split("@")[0],
           phone: p.phone ?? undefined,
           email: p.email || user.email || undefined,
         };
+        // Both people have Namma Info: no popup. Their details go to this
+        // card's contacts, and the card is saved to their Saved cards
+        // (AutoSaveCard on the page).
+        if (d.name && (d.phone || d.email)) {
+          const source = new URLSearchParams(window.location.search).get("src") || "card";
+          submit({ ownerId, employeeId, branchId }, d, source);
+        }
+        return setMode("none");
       } else {
         known = readDetails();
       }
 
-      try {
-        if (sessionStorage.getItem(skipKey)) return setMode("none");
-      } catch {}
+      // Already shared with this card on this phone: don't ask again, just
+      // share again quietly so the visit is counted.
+      if (known && readMap(SHARED_KEY)[cardKey]) {
+        const source = new URLSearchParams(window.location.search).get("src") || "card";
+        submit({ ownerId, employeeId, branchId }, known, source);
+        setMode("shared");
+        setTimeout(() => !cancelled && setMode("none"), 2500);
+        return;
+      }
+      // Skipped this card recently: leave them alone.
+      const skippedAt = readMap(SKIPPED_KEY)[cardKey];
+      if (skippedAt && Date.now() - skippedAt < SKIP_DAYS * 86400000) return setMode("none");
       if (known?.name) {
         setName(known.name);
         if (known.phone) {
@@ -175,7 +216,7 @@ export default function VisitorDetailsGate({
     return () => {
       cancelled = true;
     };
-  }, [ownerId, employeeId, branchId, skipKey]);
+  }, [ownerId, employeeId, branchId, cardKey]);
 
   // Open and prefill data when manually triggered via forceOpen
   useEffect(() => {
@@ -224,6 +265,7 @@ export default function VisitorDetailsGate({
       localStorage.setItem(DETAILS_KEY, JSON.stringify(d));
     } catch {}
     submit({ ownerId, employeeId, branchId }, d, new URLSearchParams(window.location.search).get("src") || "card");
+    markCard(SHARED_KEY, cardKey);
     setMode("shared");
     setTimeout(() => {
       setMode("none");
@@ -288,12 +330,13 @@ export default function VisitorDetailsGate({
       }
       if (!frontPath && !(d.name && (d.phone || d.email))) return; // nothing to save
       await submit({ ownerId, employeeId, branchId }, d, source, { front: frontPath, back: backPath });
+      if (d.name && (d.phone || d.email)) markCard(SHARED_KEY, cardKey);
     })();
   }
 
   function skip() {
     try {
-      sessionStorage.setItem(skipKey, "1");
+      markCard(SKIPPED_KEY, cardKey);
     } catch {}
     setMode("none");
     onClose?.();

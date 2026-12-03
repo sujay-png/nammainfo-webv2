@@ -144,6 +144,7 @@ export default function UserManualContent() {
             <Step title="Choose Create account">Make sure <strong>Create account</strong> is selected at the top.</Step>
             <Step title="Enter your email, mobile number and a password">Your <strong>mobile number</strong> is required: customers call and WhatsApp you on it. Type the 10 digits; +91 is added for you. The password needs at least 6 characters. The coloured bar under the password shows how strong it is. Tap the eye icon to see what you typed.</Step>
             <Step title="Tap Create my card">If you see <strong>Check your email</strong>, open the email from Namma Info and tap the link inside. This proves the email address is yours.</Step>
+            <Step title="Claim your URL">In the short setup that follows, the last step asks for your link. The first box always says <strong>nammainfo.in/</strong> and can&apos;t be changed; type your name in the second box, for example <em>shenoyhardware</em>. Small letters, numbers and dashes only. You&apos;ll see <strong>Available</strong> or <strong>Already taken</strong>.</Step>
           </Steps>
           <Screens
             shots={[
@@ -512,10 +513,13 @@ export default function UserManualContent() {
       <Section id="visitors" num={6} title="When someone opens your card">
         <Sub id="visitor-details" title="Visitors share their details">
           <p>
-            Every time someone taps or scans your card, a small box asks them to <strong>share their contact details</strong>, so you can
-            save their number and get back to them. They can type their name and mobile number (or email), scan their business card, or tap{" "}
-            <strong>Skip</strong>. If they shared before on that phone, or are signed in to Namma Info, the box is already filled in: they just
-            tap <strong>Share my details</strong>. After <strong>Skip</strong> it isn&apos;t shown again until they open your card in a new tab.
+            When someone taps or scans your card for the first time, a small box asks them to <strong>share their contact details</strong>,
+            so you can save their number and get back to them. They can type their name and mobile number (or email), scan their business
+            card, or tap <strong>Skip</strong>. Once they have shared with your card, the box doesn&apos;t come again on that phone: later visits
+            are shared quietly with a small &ldquo;shared&rdquo; note. If they skip, they aren&apos;t asked again for 7 days. When they open a
+            different card (another business or a team member), the box comes up already filled in, so it&apos;s one tap. If they have a
+            Namma Info account and are signed in, there is no box at all: their details reach your contacts and your card is saved in
+            their <strong>Saved cards</strong> automatically.
             You and your team don&apos;t see the box on your own cards.
           </p>
           <Screens shots={[{ src: img("visitor-popup"), title: "Share your contact details", caption: "Name and number, or scan a business card." }]} />
@@ -579,7 +583,7 @@ export default function UserManualContent() {
             <table>
               <thead><tr><th>Filter</th><th>Choices</th></tr></thead>
               <tbody>
-                <tr><td>People (owners with a team)</td><td><strong>Everyone</strong> (the default), <strong>My card</strong>, or one team member</td></tr>
+                <tr><td>People (owners with a team)</td><td><strong>Everyone</strong> (the default), <strong>My card</strong>, or one team member. In Saved cards the default is <strong>Saved by me</strong>; pick Everyone to see cards your team saved.</td></tr>
                 <tr><td>Label</td><td><strong>All labels</strong>, a label group (for example <em>BBB events</em>), or one label</td></tr>
                 <tr><td>Branch (owners with branches)</td><td><strong>All</strong>, <strong>Main office</strong> or one branch</td></tr>
               </tbody>

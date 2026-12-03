@@ -82,7 +82,15 @@ function SavedInner() {
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("recent");
   // all (default, so the owner sees contacts from team cards too) | me | <employee id>
-  const [who, setWho] = useState<string>(params.get("who") || "all");
+  // People filter, kept separately per tab:
+  //  - Saved cards: "me" by default (cards you saved yourself)
+  //  - Contacts: "all" by default (yours + every team member's card)
+  const startTab = params.get("tab") === "contacts" ? "contacts" : "cards";
+  const [whoCards, setWhoCards] = useState<string>((startTab === "cards" && params.get("who")) || "me");
+  const [whoPeople, setWhoPeople] = useState<string>((startTab === "contacts" && params.get("who")) || "all");
+  const who = tab === "cards" ? whoCards : whoPeople;
+  const setWho = tab === "cards" ? setWhoCards : setWhoPeople;
+  const defaultWho = tab === "cards" ? "me" : "all";
   const [picker, setPicker] = useState<"people" | "label" | "branch" | null>(null);
   const [labelGroups, setLabelGroups] = useState<LabelGroup[]>([]);
   const [managingLabels, setManagingLabels] = useState(false);
@@ -202,8 +210,8 @@ function SavedInner() {
 
   const visibleCards = useMemo(() => {
     let list = cards.filter((c) => {
-      if (who === "me" && c.saved_by) return false;
-      if (who !== "all" && who !== "me" && c.saved_by !== who) return false;
+      if (whoCards === "me" && c.saved_by) return false;
+      if (whoCards !== "all" && whoCards !== "me" && c.saved_by !== whoCards) return false;
       if (savedCardCategory !== "All" && (c.category || "Uncategorized") !== savedCardCategory) return false;
       if (!q) return true;
       return [c.owner_name, c.business_name, c.job_title, c.category].some((v) => v?.toLowerCase().includes(q));
@@ -222,7 +230,7 @@ function SavedInner() {
     }
 
     return list;
-  }, [cards, who, savedCardCategory, q, sortBy]);
+  }, [cards, whoCards, savedCardCategory, q, sortBy]);
 
   const whoContacts = useMemo(
     () =>
@@ -230,11 +238,11 @@ function SavedInner() {
         if (isOwner && branchFilter !== "all") {
           if (branchFilter === "main" ? c.branch_id : c.branch_id !== branchFilter) return false;
         }
-        if (!isOwner || who === "all") return true;
-        if (who === "me") return !c.employee_id;
-        return c.employee_id === who;
+        if (!isOwner || whoPeople === "all") return true;
+        if (whoPeople === "me") return !c.employee_id;
+        return c.employee_id === whoPeople;
       }),
-    [contacts, who, isOwner, branchFilter]
+    [contacts, whoPeople, isOwner, branchFilter]
   );
   const categories = useMemo(() => {
     const set = new Set<string>(whoContacts.map((c) => c.category));
@@ -462,9 +470,9 @@ function SavedInner() {
 
   const labelValue = tab === "cards" ? savedCardCategory : category;
   const showLabelFilter = tab === "cards" ? cardCategories.length > 2 : contacts.length > 0;
-  const anyFilter = (showWho && who !== "all") || labelValue !== "All" || (showBranches && branchFilter !== "all");
+  const anyFilter = (showWho && who !== defaultWho) || labelValue !== "All" || (showBranches && branchFilter !== "all");
   function clearFilters() {
-    setWho("all");
+    setWho(defaultWho);
     setCategory("All");
     setSavedCardCategory("All");
     setBranchFilter("all");
@@ -483,7 +491,7 @@ function SavedInner() {
       <div role="tablist" className="mb-4 flex gap-6 border-b border-[var(--border)] px-1">
         {(
           [
-            ["cards", "Saved cards", who === "all" ? cards.length : myCardCount],
+            ["cards", "Saved cards", isOwner && whoCards === "all" ? cards.length : myCardCount],
             ["contacts", "Contacts", contacts.length],
           ] as const
         ).map(([t, label, n]) => (
@@ -543,7 +551,7 @@ function SavedInner() {
       {(showWho || showBranches || showLabelFilter) && (
         <FilterRow>
           {showWho && (
-            <FilterButton label="People" value={whoLabel(who)} active={who !== "all"} onClick={() => setPicker("people")} />
+            <FilterButton label="People" value={whoLabel(who)} active={who !== defaultWho} onClick={() => setPicker("people")} />
           )}
           {showLabelFilter && (
             <FilterButton
