@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/supabase/client";
@@ -16,6 +16,20 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // One-time recovery token from the email link. Kept in a ref and removed
+  // from the address bar so it isn't bookmarked or shared; only spent when
+  // the user submits (so email scanners opening the link can't use it up).
+  const tokenHash = useRef<string | null>(null);
+  const verified = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hash = params.get("token_hash");
+    if (hash && params.get("type") === "recovery") {
+      tokenHash.current = hash;
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,6 +50,18 @@ export default function ResetPasswordPage() {
     const supabase = createClient();
 
     try {
+      if (tokenHash.current && !verified.current) {
+        const { error: verifyError } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash.current,
+          type: "recovery",
+        });
+        if (verifyError) {
+          setError("This reset link has expired or was already used. Go back to Forgot password and request a new one.");
+          return;
+        }
+        verified.current = true;
+      }
+
       const { error: updateError } = await supabase.auth.updateUser({
         password,
       });
