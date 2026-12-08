@@ -26,6 +26,10 @@ const jetbrainsMono = localFont({
 });
 
 // slug -> { light: vars, dark: vars }, inlined into the no-flash script.
+// Analytics (added 8 Dec 2026): Microsoft Clarity + Google Tag Manager.
+const CLARITY_ID = "zppneo8umh";
+const GTM_ID = "GTM-TS7SHKBW";
+
 const themeBootstrapJson = JSON.stringify(
   Object.fromEntries(themes.map((t) => [t.slug, t.colors]))
 ).replace(/</g, "\\u003c");
@@ -47,6 +51,10 @@ export const metadata: Metadata = {
       { url: "/icons/icon-192.png", type: "image/png", sizes: "192x192" },
     ],
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
+  // Google Search Console ownership: <meta name="google-site-verification">
+  verification: {
+    google: "jhDHO30USX4F0ePnzvH4BLSjXUevOKzkg6XK2APGVcw",
   },
 };
 
@@ -98,8 +106,34 @@ export default function RootLayout({
             `,
           }}
         />
+
+        {/* Microsoft Clarity */}
+        <script
+          type="text/javascript"
+          dangerouslySetInnerHTML={{
+            __html: `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_ID}");`,
+          }}
+        />
+
+        {/* Google Tag Manager. The gtm.start event is what makes GTM's
+            "All Pages" (page view) triggers fire. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());dataLayer.push({'gtm.start':new Date().getTime(),event:'gtm.js'});`,
+          }}
+        />
+        <script async src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`} />
       </head>
       <body className="min-h-dvh bg-[var(--background)] font-body text-[var(--foreground)] antialiased">
+        {/* Google Tag Manager (no JavaScript) */}
+        <noscript>
+          <iframe
+            src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`}
+            height="0"
+            width="0"
+            style={{ display: "none", visibility: "hidden" }}
+          />
+        </noscript>
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

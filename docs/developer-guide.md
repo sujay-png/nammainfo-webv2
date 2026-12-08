@@ -171,6 +171,18 @@ Vercel builds every push. `main` deploys to nammainfo.in; other branches get pre
 3. Merge to `main`.
 4. Smoke test: sign in, open a public page, save a contact, and (if payments changed) a test payment in Razorpay test mode.
 
+### Analytics and Search Console
+
+Set up in `src/app/layout.tsx`, so they load on every page:
+
+| What | How | ID |
+| --- | --- | --- |
+| Microsoft Clarity | Inline script in `<head>` | `CLARITY_ID = "zppneo8umh"` |
+| Google Tag Manager | `dataLayer` setup (pushes `gtm.start`, so GTM's page-view triggers fire) + async `gtm.js` in `<head>`, `<noscript>` iframe at the top of `<body>` | `GTM_ID = "GTM-TS7SHKBW"` |
+| Google Search Console | `metadata.verification.google` → `<meta name="google-site-verification">` | `jhDHO30USX4F0ePnzvH4BLSjXUevOKzkg6XK2APGVcw` |
+
+GA4 and other tags are added inside the GTM container, not in code. There is no Content-Security-Policy header; if one is added later it must allow `www.clarity.ms`, `*.clarity.ms` and `www.googletagmanager.com` (plus whatever the GTM tags load).
+
 ## Authentication and routing
 
 Login is Supabase Auth with email and password. The session lives in cookies (via `@supabase/ssr`), so the browser, server components, API routes and middleware all read the same user.
