@@ -29,6 +29,17 @@ export async function GET(request: NextRequest) {
   const isRecovery = type === "recovery" || searchParams.get("next") === "/reset-password";
   const next = safeNext(searchParams.get("next"), isRecovery ? "/reset-password" : "/dashboard");
 
+  // Password reset: don't spend the one-time token here. Email safety
+  // scanners (Outlook Safe Links, work-mail filters) open every link in an
+  // email, and verifying on GET let them use it up before the user clicked.
+  // The reset page verifies it only when the user submits a new password.
+  if (tokenHash && type === "recovery") {
+    const url = new URL(`${origin}/reset-password`);
+    url.searchParams.set("token_hash", tokenHash);
+    url.searchParams.set("type", "recovery");
+    return NextResponse.redirect(url);
+  }
+
   const supabase = await createClient();
 
   if (tokenHash && type && OTP_TYPES.includes(type)) {

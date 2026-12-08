@@ -262,8 +262,10 @@ if (pathname.startsWith("/dashboard") && !user) {
 ### Email links and password reset
 
 - `src/components/auth/forgot-password-page.tsx` calls `resetPasswordForEmail(email, { redirectTo: getSiteUrl() + "/auth/callback?next=/reset-password" })`.
-- `src/app/(auth)/auth/callback/route.ts` accepts both link styles: `?code=` (`exchangeCodeForSession`, same browser only) and `?token_hash=&type=recovery` (`verifyOtp`, works on any device once the email template uses it). `next` must be a same-site path. Failed or expired links go to `/forgot-password?expired=1`.
-- `src/components/auth/reset-password-page.tsx` calls `updateUser({ password })`.
+- `src/app/(auth)/auth/callback/route.ts` accepts both link styles: `?code=` (`exchangeCodeForSession`, same browser only) and `?token_hash=&type=...` (works on any device). `next` must be a same-site path. Failed or expired links go to `/forgot-password?expired=1`.
+- **Recovery links are not verified in the callback.** `?token_hash=&type=recovery` is passed on to `/reset-password` unspent, because email safety scanners (Outlook Safe Links, work-mail filters) open links in emails and would use up the one-time token before the user clicks (the "first link says expired, second works" bug).
+- `src/components/auth/reset-password-page.tsx` takes `token_hash` from the URL, removes it from the address bar, and on submit calls `verifyOtp({ token_hash, type: "recovery" })` and then `updateUser({ password })`.
+- The Supabase **Reset Password** email template must link to `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`. The default `{{ .ConfirmationURL }}` gives a `?code=` link that fails when the email is opened in another browser (e.g. the Gmail app) and is spent by scanners.
 
 ### Owners vs staff
 
