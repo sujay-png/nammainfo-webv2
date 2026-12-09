@@ -17,6 +17,16 @@ import { DeleteCompanyModal } from "@/admin/features/delete-company/ui/DeleteCom
 import { AdminApiError, fetchAdminCompanies } from "@/admin/entities/company/api/company-api";
 import { fetchAdminOrderCounts } from "@/admin/entities/order/api/order-api";
 import { fetchAffiliateCounts } from "@/admin/entities/affiliate/api/affiliate-api";
+import {
+  fetchActionItems,
+  markActionItemRead,
+  subscribeActionItems,
+  type ActionItem,
+} from "@/admin/entities/action-item/api/action-items-api";
+import type {
+  NotificationSource,
+  StaffNotificationItem,
+} from "@/admin/widgets/notifications/ui/StaffNotificationsBell";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 import { prefetchAdminTab, preloadAllAdminTabsWhenIdle } from "@/admin/shared/lib/admin-tab-prefetch";
 import { useTabReactivate } from "@/admin/shared/lib/use-tab-reactivate";
@@ -33,6 +43,7 @@ const TabLoading = () => (
     <Loader2 size={20} className="animate-spin text-[var(--muted-foreground)]" />
   </div>
 );
+const ActionRequiredView = dynamic(() => import("@/admin/views/ActionRequiredView").then((m) => m.ActionRequiredView), { loading: TabLoading });
 const AdminOrdersView = dynamic(() => import("@/admin/views/AdminOrdersView").then((m) => m.AdminOrdersView), { loading: TabLoading });
 const DesignerDashboardView = dynamic(() => import("@/admin/views/DesignerDashboardView").then((m) => m.DesignerDashboardView), { loading: TabLoading });
 const StaffAccountsView = dynamic(() => import("@/admin/widgets/staff-accounts/ui/StaffAccountsView").then((m) => m.StaffAccountsView), { loading: TabLoading });
@@ -44,6 +55,16 @@ const FreeTrialsTable = dynamic(() => import("@/admin/widgets/free-trials/ui/Fre
 const CompanyDetailModal = dynamic(() => import("@/admin/widgets/company-detail-modal/ui/CompanyDetailModal").then((m) => m.CompanyDetailModal), { ssr: false });
 
 const VIEWED_STORAGE_KEY = "nammainfo_admin_viewed_companies";
+
+type DetailTab = "status" | "overview" | "subscription" | "employees" | "qrcodes";
+
+/** Which company-details tab handles a given notification / action item. */
+function detailTabFor(eventType: string): DetailTab {
+  if (eventType.startsWith("payment_") || eventType === "trial_applied") return "status";
+  if (eventType === "employee_card_submitted" || eventType === "branch_card_submitted") return "employees";
+  if (eventType.startsWith("expiry_")) return "subscription";
+  return "overview";
+}
 // Highlight new accounts created in the last 5 days until viewed
 const RECENT_CUTOFF_MS = 5 * 24 * 60 * 60 * 1000;
 
@@ -92,6 +113,11 @@ export const AdminDashboardView: React.FC = () => {
   // Modal states
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [detailInitialTab, setDetailInitialTab] = useState<DetailTab | undefined>(undefined);
+  // Company details opened from the notifications list: reopen that list when they close.
+  const [returnToNotifications, setReturnToNotifications] = useState<NotificationSource | null>(null);
+  const [reopenNotifications, setReopenNotifications] = useState<{ source: NotificationSource; nonce: number } | null>(null);
+  const [actionRequiredCount, setActionRequiredCount] = useState<number>(0);
   const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
@@ -239,6 +265,21 @@ export const AdminDashboardView: React.FC = () => {
       .catch(() => {});
   }, [loadData]);
 
+  // Action Required count for the sidebar: load once, then every minute while the page is visible.
+  useEffect(() => {
+    if (authLoading || userRole !== "admin") return;
+    const unsubscribe = subscribeActionItems((s) => setActionRequiredCount(s.openCount));
+    const refresh = () => fetchActionItems().catch(() => {});
+    refresh();
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 60_000);
+    return () => {
+      unsubscribe();
+      clearInterval(interval);
+    };
+  }, [authLoading, userRole]);
+
   // Back on the overview: refresh quietly (reuses data younger than the cache TTL).
   useTabReactivate(currentTab === "overview", () => {
     loadData({ silent: true });
@@ -329,7 +370,7 @@ export const AdminDashboardView: React.FC = () => {
   );
 
   // Open detail modal and mark company as viewed (removes highlight like an unread mail)
-  const handleSelectCompany = (company: Company) => {
+  const handleSelectCompany = (company: Company, initialTab?: DetailTab) => {
     if (!viewedCompanyIds.has(company.id)) {
       setViewedCompanyIds((prev) => {
         const next = new Set(prev);
@@ -342,8 +383,46 @@ export const AdminDashboardView: React.FC = () => {
         return next;
       });
     }
+    setDetailInitialTab(initialTab);
     setSelectedCompany(company);
     setIsDetailOpen(true);
+  };
+
+  /**
+   * Take the admin to where a notification / action item is handled.
+   * Returns true when it opened the company details (which sit on top of the current tab).
+   */
+  const openNotificationTarget = (n: StaffNotificationItem | ActionItem): boolean => {
+    if (n.entity_type === "affiliate_request") {
+      goToTab("affiliate_requests");
+      return false;
+    }
+    if (n.entity_type === "withdrawal") {
+      goToTab("campaigns");
+      return false;
+    }
+    if (n.profile_id) {
+      const match = companies.find((c) => c.id === n.profile_id);
+      if (match) {
+        handleSelectCompany(match, detailTabFor(n.event_type));
+        return true;
+      }
+    }
+    if (n.entity_type === "order") {
+      goToTab("orders");
+    }
+    return false;
+  };
+
+  const handleSelectNotification = (n: StaffNotificationItem, source: NotificationSource) => {
+    const openedDetails = openNotificationTarget(n);
+    setReturnToNotifications(openedDetails ? source : null);
+  };
+
+  const handleOpenActionItem = (item: ActionItem) => {
+    if (!item.is_read) markActionItemRead(item.id);
+    setReturnToNotifications(null);
+    openNotificationTarget(item);
   };
 
   // Trigger delete modal
@@ -435,10 +514,19 @@ export const AdminDashboardView: React.FC = () => {
         onSignOut={handleSignOut}
         ordersPendingCount={pendingOrdersCount}
         affiliatePendingCount={pendingAffiliateCount}
+        actionRequiredCount={actionRequiredCount}
       />
 
       {/* Main Admin Content Area. Each tab mounts on first visit and then stays
           mounted; inactive tabs are hidden with display:none. */}
+      {visitedTabs.has("action_required") && (
+        <div className={currentTab === "action_required" ? "flex flex-1 flex-col h-full min-h-0 min-w-0 overflow-y-scroll" : "hidden"}>
+          <ActionRequiredView
+            isActive={currentTab === "action_required"}
+            onOpenItem={handleOpenActionItem}
+          />
+        </div>
+      )}
       {visitedTabs.has("orders") && (
         <div className={currentTab === "orders" ? "contents" : "hidden"}>
           <AdminOrdersView
@@ -471,26 +559,8 @@ export const AdminDashboardView: React.FC = () => {
             onRefresh={loadData}
             loading={loading}
             totalCompaniesCount={stats.totalCompanies}
-            onSelectNotification={(n) => {
-              if (n.entity_type === "affiliate_request") {
-                goToTab("affiliate_requests");
-                return;
-              }
-              if (n.entity_type === "withdrawal") {
-                goToTab("campaigns");
-                return;
-              }
-              if (n.profile_id) {
-                const match = companies.find((c) => c.id === n.profile_id);
-                if (match) {
-                  handleSelectCompany(match);
-                  return;
-                }
-              }
-              if (n.entity_type === "order") {
-                goToTab("orders");
-              }
-            }}
+            onSelectNotification={handleSelectNotification}
+            reopenNotifications={reopenNotifications}
           />
 
           <main className="flex-1 space-y-6 p-6 w-full pb-16">
@@ -613,8 +683,14 @@ export const AdminDashboardView: React.FC = () => {
         onClose={() => {
           setIsDetailOpen(false);
           setSelectedCompany(null);
+          setDetailInitialTab(undefined);
+          if (returnToNotifications) {
+            setReopenNotifications({ source: returnToNotifications, nonce: Date.now() });
+            setReturnToNotifications(null);
+          }
         }}
         company={selectedCompany}
+        initialTab={detailInitialTab}
         onRefresh={() => loadData({ silent: true })}
         onUpdateCompany={handleUpdateCompanyLocally}
         userRole={userRole}

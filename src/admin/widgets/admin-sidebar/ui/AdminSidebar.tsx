@@ -1,5 +1,5 @@
 import React from "react";
-import { Building2, Package, UserPlus, LogOut, Handshake, UserCheck } from "lucide-react";
+import { Building2, Package, UserPlus, LogOut, Handshake, UserCheck, ClipboardCheck } from "lucide-react";
 
 interface AdminSidebarProps {
   currentTab: string;
@@ -9,6 +9,8 @@ interface AdminSidebarProps {
   onSignOut?: () => void;
   ordersPendingCount?: number;
   affiliatePendingCount?: number;
+  /** Action Required items not yet marked done. */
+  actionRequiredCount?: number;
 }
 
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({
@@ -18,6 +20,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   onSignOut,
   ordersPendingCount = 0,
   affiliatePendingCount = 0,
+  actionRequiredCount = 0,
 }) => {
   return (
     <aside className="flex flex-col w-64 h-screen border-r border-[var(--border)] bg-[var(--card)] p-5 shrink-0 justify-between select-none">
@@ -48,6 +51,34 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           >
             <Building2 size={15} />
             <span>Companies & Subscriptions</span>
+          </button>
+
+          {/* Action Required (payments, trial requests, card details to handle) */}
+          <button
+            onClick={() => onTabChange("action_required")}
+            onMouseEnter={() => onTabIntent?.("action_required")}
+            onFocus={() => onTabIntent?.("action_required")}
+            className={`flex w-full items-center justify-between rounded-[5px] px-3 py-2 text-xs font-medium cursor-pointer ${
+              currentTab === "action_required"
+                ? "bg-[var(--foreground)] text-[var(--background)]"
+                : "text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <ClipboardCheck size={15} />
+              <span>Action Required</span>
+            </div>
+            {actionRequiredCount > 0 && (
+              <span
+                className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-[4px] border ${
+                  currentTab === "action_required"
+                    ? "border-[var(--background)]/30 bg-[var(--background)] text-[var(--foreground)]"
+                    : "border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"
+                }`}
+              >
+                {actionRequiredCount}
+              </span>
+            )}
           </button>
 
           {/* Orders & Fulfillment */}

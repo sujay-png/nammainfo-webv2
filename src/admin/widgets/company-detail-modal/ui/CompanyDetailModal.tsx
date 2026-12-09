@@ -460,14 +460,16 @@ Eagerly waiting for your response.`;
       const finalProcess = res.cardProcess || updatedProcess;
       setDetails((prev) => (prev ? { ...prev, cardProcess: finalProcess } : null));
 
+      // Patch the row in the companies list in place. No full list reload: that
+      // re-downloads every company just to reflect one changed milestone.
       if (onUpdateCompany) {
         onUpdateCompany({
           id: current.id,
           cardProcess: finalProcess,
         });
+      } else {
+        onRefresh?.({ silent: true });
       }
-
-      onRefresh?.({ silent: true });
     } catch (err: any) {
       alert(`Failed to update milestone: ${err.message}`);
       setDetails((prev) => (prev ? { ...prev, cardProcess: existingProcess } : null));
@@ -881,9 +883,8 @@ Eagerly waiting for your response.`;
                                 : "Click to mark completed"
                             }
                           >
-                            {isToggling ? (
-                              <Loader2 size={13} className="animate-spin text-[var(--foreground)]" />
-                            ) : isCompleted ? (
+                            {/* Optimistic: the new state shows at once; it reverts only if the save fails. */}
+                            {isCompleted ? (
                               <Check size={14} strokeWidth={2.6} />
                             ) : (
                               <div className="h-2 w-2 rounded-full bg-[var(--muted-foreground)]/40 group-hover:bg-[var(--foreground)] transition-colors" />

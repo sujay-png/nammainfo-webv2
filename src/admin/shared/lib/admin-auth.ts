@@ -61,6 +61,64 @@ export async function resolveAuthenticatedUserId(
   return null;
 }
 
+type StaffRoleFlags = { isAdmin: boolean; isDesigner: boolean };
+
+/**
+ * Short-lived, per-instance cache of each user's staff role. Every admin API call
+ * otherwise re-reads `profiles` before doing its real work; on a warm serverless
+ * instance this saves one database round trip per click. A role change (e.g. revoking
+ * admin) takes effect within STAFF_ROLE_CACHE_TTL_MS.
+ */
+const STAFF_ROLE_CACHE_TTL_MS = 60_000;
+const staffRoleCache = new Map<string, { flags: StaffRoleFlags; expiresAt: number }>();
+
+async function loadStaffRoleFlags(
+  sessionClient: Awaited<ReturnType<typeof createCookieServerClient>>,
+  userId: string,
+  logTag: string
+): Promise<StaffRoleFlags | null> {
+  const cached = staffRoleCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.flags;
+  }
+
+  let profile: any = null;
+  const { data: profileWithRole, error: profileError } = await sessionClient
+    .from("profiles")
+    .select("is_admin, role")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (profileError) {
+    console.warn(`[${logTag}] Role column check failed, falling back to is_admin:`, profileError.message);
+    const { data: fallback } = await sessionClient
+      .from("profiles")
+      .select("is_admin")
+      .eq("id", userId)
+      .maybeSingle();
+    profile = fallback;
+  } else {
+    profile = profileWithRole;
+  }
+
+  if (!profile) {
+    staffRoleCache.delete(userId);
+    return null;
+  }
+
+  const flags: StaffRoleFlags = {
+    isAdmin: Boolean(profile.is_admin || profile.role === "admin"),
+    isDesigner: profile.role === "designer",
+  };
+  // Only cache lookups that grant access; denials are always re-checked.
+  if (flags.isAdmin || flags.isDesigner) {
+    staffRoleCache.set(userId, { flags, expiresAt: Date.now() + STAFF_ROLE_CACHE_TTL_MS });
+  } else {
+    staffRoleCache.delete(userId);
+  }
+  return flags;
+}
+
 /**
  * Server-side security guard for strictly Platform Administrator API routes.
  */
@@ -79,31 +137,10 @@ export async function requireAdminAuth(request?: Request): Promise<AdminAuthChec
       };
     }
 
-    let profile: any = null;
-    const { data: profileWithRole, error: profileError } = await sessionClient
-      .from("profiles")
-      .select("is_admin, role")
-      .eq("id", userId)
-      .maybeSingle();
+    const flags = await loadStaffRoleFlags(sessionClient, userId, "requireAdminAuth");
+    const isAdmin = Boolean(flags?.isAdmin);
 
-    if (profileError) {
-      console.warn(
-        "[requireAdminAuth] Role column check failed, falling back to is_admin:",
-        profileError.message
-      );
-      const { data: fallback } = await sessionClient
-        .from("profiles")
-        .select("is_admin")
-        .eq("id", userId)
-        .maybeSingle();
-      profile = fallback;
-    } else {
-      profile = profileWithRole;
-    }
-
-    const isAdmin = Boolean(profile?.is_admin || profile?.role === "admin");
-
-    if (profileError || !profile || !isAdmin) {
+    if (!flags || !isAdmin) {
       return {
         authorized: false,
         response: NextResponse.json(
@@ -149,32 +186,11 @@ export async function requireStaffAuth(request?: Request): Promise<StaffAuthChec
       };
     }
 
-    let profile: any = null;
-    const { data: profileWithRole, error: profileError } = await sessionClient
-      .from("profiles")
-      .select("is_admin, role")
-      .eq("id", userId)
-      .maybeSingle();
+    const flags = await loadStaffRoleFlags(sessionClient, userId, "requireStaffAuth");
+    const isAdmin = Boolean(flags?.isAdmin);
+    const isDesigner = Boolean(flags?.isDesigner);
 
-    if (profileError) {
-      console.warn(
-        "[requireStaffAuth] Role column check failed, falling back to is_admin:",
-        profileError.message
-      );
-      const { data: fallback } = await sessionClient
-        .from("profiles")
-        .select("is_admin")
-        .eq("id", userId)
-        .maybeSingle();
-      profile = fallback;
-    } else {
-      profile = profileWithRole;
-    }
-
-    const isAdmin = Boolean(profile?.is_admin || profile?.role === "admin");
-    const isDesigner = profile?.role === "designer";
-
-    if (!profile || (!isAdmin && !isDesigner)) {
+    if (!flags || (!isAdmin && !isDesigner)) {
       return {
         authorized: false,
         response: NextResponse.json(

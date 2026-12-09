@@ -128,7 +128,7 @@ export const AffiliateRequestsView: React.FC<{
         </div>
 
         <div className="flex items-center gap-2">
-          <StaffNotificationsBell />
+          <StaffNotificationsBell excludeActionRequired />
           <Button
             variant="secondary"
             size="sm"

@@ -5,10 +5,12 @@
 import { fetchAdminOrders } from "@/admin/entities/order/api/order-api";
 import { fetchAffiliateRequests } from "@/admin/entities/affiliate/api/affiliate-api";
 import { fetchStaffAccounts } from "@/admin/entities/staff/api/staff-api";
+import { fetchActionItems } from "@/admin/entities/action-item/api/action-items-api";
 
-export type AdminTab = "overview" | "orders" | "campaigns" | "affiliate_requests" | "staff";
+export type AdminTab = "overview" | "action_required" | "orders" | "campaigns" | "affiliate_requests" | "staff";
 
 const codeLoaders: Record<Exclude<AdminTab, "overview">, () => Promise<unknown>> = {
+  action_required: () => import("@/admin/views/ActionRequiredView"),
   orders: () => import("@/admin/views/AdminOrdersView"),
   campaigns: () => import("@/admin/views/AdminCampaignsView"),
   affiliate_requests: () => import("@/admin/views/AffiliateRequestsView"),
@@ -16,6 +18,7 @@ const codeLoaders: Record<Exclude<AdminTab, "overview">, () => Promise<unknown>>
 };
 
 const dataLoaders: Record<Exclude<AdminTab, "overview">, () => Promise<unknown>> = {
+  action_required: () => fetchActionItems(),
   orders: () => fetchAdminOrders(),
   campaigns: () =>
     import("@/admin/views/AdminCampaignsView").then((m) => m.prefetchCampaigns()),

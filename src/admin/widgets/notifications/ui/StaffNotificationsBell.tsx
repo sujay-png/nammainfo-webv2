@@ -24,12 +24,24 @@ export interface StaffNotificationItem {
   profile_id: string | null;
   is_read: boolean;
   created_at: string;
+  resolved_at?: string | null;
+  resolved_by_name?: string | null;
 }
+
+/** Where a notification was clicked from, so the caller can bring that list back afterwards. */
+export type NotificationSource = "popover" | "full";
 
 interface StaffNotificationsBellProps {
   title?: string;
   enableSweep?: boolean;
-  onSelectNotification?: (notification: StaffNotificationItem) => void;
+  onSelectNotification?: (notification: StaffNotificationItem, source: NotificationSource) => void;
+  /**
+   * Leave out `action_required` items: the admin console lists those in its own
+   * Action Required tab instead.
+   */
+  excludeActionRequired?: boolean;
+  /** Change `nonce` to reopen the list a notification was opened from (e.g. after closing its details). */
+  reopenRequest?: { source: NotificationSource; nonce: number } | null;
 }
 
 const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
@@ -37,30 +49,50 @@ const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
 // Several bells can be mounted at once (admin tabs stay mounted after their first
 // visit). They share one request and reuse a result for a few seconds, so they
 // do not each hit the API on mount, on every interval and on tab focus.
+// Bells showing the same list also share read state: marking one read in one bell
+// lowers the unread count in every bell at once.
 type NotificationsPayload = { notifications: StaffNotificationItem[]; unreadCount: number };
 const SHARED_REUSE_MS = 5_000;
-let sharedResult: { data: NotificationsPayload; at: number } | null = null;
-let sharedInFlight: Promise<NotificationsPayload | null> | null = null;
+const sharedResults = new Map<string, { data: NotificationsPayload; at: number }>();
+const sharedInFlight = new Map<string, Promise<NotificationsPayload | null>>();
+const listeners = new Map<string, Set<(data: NotificationsPayload) => void>>();
 
-function fetchNotificationsShared(): Promise<NotificationsPayload | null> {
-  if (sharedResult && Date.now() - sharedResult.at < SHARED_REUSE_MS) {
-    return Promise.resolve(sharedResult.data);
+function listUrl(excludeActionRequired: boolean) {
+  return excludeActionRequired
+    ? "/api/staff/notifications?exclude=action_required"
+    : "/api/staff/notifications";
+}
+
+function publish(key: string, data: NotificationsPayload) {
+  sharedResults.set(key, { data, at: Date.now() });
+  listeners.get(key)?.forEach((fn) => fn(data));
+}
+
+function normalize(list: StaffNotificationItem[], excludeActionRequired: boolean): NotificationsPayload {
+  const notifications = excludeActionRequired
+    ? list.filter((n) => n.severity !== "action_required")
+    : list;
+  return { notifications, unreadCount: notifications.filter((n) => !n.is_read).length };
+}
+
+function fetchNotificationsShared(key: string, excludeActionRequired: boolean): Promise<NotificationsPayload | null> {
+  const cached = sharedResults.get(key);
+  if (cached && Date.now() - cached.at < SHARED_REUSE_MS) {
+    return Promise.resolve(cached.data);
   }
-  if (sharedInFlight) return sharedInFlight;
+  const pending = sharedInFlight.get(key);
+  if (pending) return pending;
   const promise = (async () => {
-    const res = await fetch("/api/staff/notifications", { cache: "no-store" });
+    const res = await fetch(key, { cache: "no-store" });
     if (!res.ok) return null;
     const json = await res.json();
-    const data: NotificationsPayload = {
-      notifications: json.notifications || [],
-      unreadCount: Number(json.unreadCount || 0),
-    };
-    sharedResult = { data, at: Date.now() };
+    const data = normalize(json.notifications || [], excludeActionRequired);
+    publish(key, data);
     return data;
   })().finally(() => {
-    if (sharedInFlight === promise) sharedInFlight = null;
+    if (sharedInFlight.get(key) === promise) sharedInFlight.delete(key);
   });
-  sharedInFlight = promise;
+  sharedInFlight.set(key, promise);
   return promise;
 }
 
@@ -68,7 +100,10 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   title = "Notifications",
   enableSweep = false,
   onSelectNotification,
+  excludeActionRequired = false,
+  reopenRequest,
 }) => {
+  const listKey = listUrl(excludeActionRequired);
   const [open, setOpen] = useState(false);
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [notifications, setNotifications] = useState<StaffNotificationItem[]>([]);
@@ -81,7 +116,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await fetchNotificationsShared();
+      const data = await fetchNotificationsShared(listKey, excludeActionRequired);
       if (!data) return;
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
@@ -90,7 +125,31 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [listKey, excludeActionRequired]);
+
+  // Stay in sync with other bells showing the same list.
+  useEffect(() => {
+    const onData = (data: NotificationsPayload) => {
+      setNotifications(data.notifications);
+      setUnreadCount(data.unreadCount);
+    };
+    let set = listeners.get(listKey);
+    if (!set) {
+      set = new Set();
+      listeners.set(listKey, set);
+    }
+    set.add(onData);
+    return () => {
+      set?.delete(onData);
+    };
+  }, [listKey]);
+
+  // Reopen the list a notification was opened from (its details were just closed).
+  useEffect(() => {
+    if (!reopenRequest) return;
+    if (reopenRequest.source === "full") setFullScreenOpen(true);
+    else setOpen(true);
+  }, [reopenRequest]);
 
   useEffect(() => {
     fetchNotifications();
@@ -99,12 +158,11 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
     if (enableSweep) {
       sweepTimer = setTimeout(() => {
         if (document.visibilityState === "visible") {
-          fetch("/api/staff/notifications?sweep=1", { cache: "no-store" })
+          fetch(`${listKey}${listKey.includes("?") ? "&" : "?"}sweep=1`, { cache: "no-store" })
             .then((r) => (r.ok ? r.json() : null))
             .then((data) => {
               if (data?.notifications) {
-                setNotifications(data.notifications);
-                setUnreadCount(Number(data.unreadCount || 0));
+                publish(listKey, normalize(data.notifications, excludeActionRequired));
               }
             })
             .catch(() => {});
@@ -130,7 +188,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchNotifications, enableSweep]);
+  }, [fetchNotifications, enableSweep, listKey, excludeActionRequired]);
 
   useEffect(() => {
     if (!open) return;
@@ -144,9 +202,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   }, [open]);
 
   const markAsRead = async (id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-    setUnreadCount((c) => Math.max(0, c - 1));
-    sharedResult = null;
+    publish(listKey, normalize(notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n)), excludeActionRequired));
     await fetch("/api/staff/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -155,13 +211,11 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   };
 
   const markAllRead = async () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    setUnreadCount(0);
-    sharedResult = null;
+    publish(listKey, normalize(notifications.map((n) => ({ ...n, is_read: true })), excludeActionRequired));
     await fetch("/api/staff/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ markAllRead: true }),
+      body: JSON.stringify(excludeActionRequired ? { markAllRead: true, exclude: "action_required" } : { markAllRead: true }),
     }).catch(() => {});
   };
 
@@ -287,7 +341,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
                     onClick={() => {
                       if (!n.is_read) markAsRead(n.id);
                       setOpen(false);
-                      onSelectNotification?.(n);
+                      onSelectNotification?.(n, "popover");
                     }}
                     className={`w-full text-left p-3 hover:bg-[var(--accent)]/40 transition-colors flex items-start gap-2.5 cursor-pointer ${
                       !n.is_read ? "bg-[var(--accent)]/20" : ""
@@ -360,7 +414,9 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
                     { id: "urgent", label: "Urgent" },
                     { id: "action_required", label: "Action Required" },
                   ] as const
-                ).map((f) => (
+                )
+                  .filter((f) => !(excludeActionRequired && f.id === "action_required"))
+                  .map((f) => (
                   <button
                     key={f.id}
                     type="button"
@@ -415,7 +471,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
                     onClick={() => {
                       if (!n.is_read) markAsRead(n.id);
                       setFullScreenOpen(false);
-                      onSelectNotification?.(n);
+                      onSelectNotification?.(n, "full");
                     }}
                     className={`w-full text-left p-3.5 hover:bg-[var(--accent)]/40 flex items-start gap-3 cursor-pointer ${
                       !n.is_read ? "bg-[var(--accent)]/20" : ""

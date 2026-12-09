@@ -362,13 +362,26 @@ export async function transitionFulfillmentJobStage(
     courierName?: string | null;
     trackingNumber?: string | null;
     note?: string | null;
+    /** Already-loaded job row (`select("*")`), to skip re-reading it. */
+    preloadedJob?: any;
+    /**
+     * Already-loaded company profile (business_name, owner_name, referred_by).
+     * With `skipCardProcessSync`, the caller has written `card_process` itself.
+     */
+    preloadedProfile?: { business_name?: string | null; owner_name?: string | null; referred_by?: string | null } | null;
+    skipCardProcessSync?: boolean;
   }
 ): Promise<{ ok: true; job: any } | { ok: false; status: number; error: string }> {
-  const { data: job, error: jobErr } = await admin
-    .from("fulfillment_jobs")
-    .select("*")
-    .eq("id", params.jobId)
-    .maybeSingle();
+  // Read the job and the actor's name together: they don't depend on each other.
+  const [jobResult, actorName] = await Promise.all([
+    params.preloadedJob
+      ? Promise.resolve({ data: params.preloadedJob, error: null })
+      : admin.from("fulfillment_jobs").select("*").eq("id", params.jobId).maybeSingle(),
+    params.actor.name
+      ? Promise.resolve(params.actor.name)
+      : resolveActorName(admin, params.actor.id, params.actor.role),
+  ]);
+  const { data: job, error: jobErr } = jobResult;
 
   if (jobErr || !job) {
     return { ok: false, status: 404, error: "Fulfillment job not found." };
@@ -381,7 +394,6 @@ export async function transitionFulfillmentJobStage(
   }
 
   const nowIso = new Date().toISOString();
-  const actorName = params.actor.name || (await resolveActorName(admin, params.actor.id, params.actor.role));
 
   const patch: Record<string, any> = {
     stage: params.toStage,
@@ -417,111 +429,143 @@ export async function transitionFulfillmentJobStage(
     return { ok: false, status: 500, error: updErr.message };
   }
 
+  // Everything below only depends on the job update above, not on each other,
+  // so it runs in parallel instead of one round trip after another.
+  const sideEffects: PromiseLike<unknown>[] = [];
+
   // Mark items printed when job reaches printed_ready or beyond
   if (
     params.toStage === "printed_ready" ||
     params.toStage === "posted" ||
     params.toStage === "delivered"
   ) {
-    await admin
-      .from("fulfillment_job_items")
-      .update({ is_printed: true, updated_at: nowIso })
-      .eq("job_id", params.jobId);
+    sideEffects.push(
+      admin
+        .from("fulfillment_job_items")
+        .update({ is_printed: true, updated_at: nowIso })
+        .eq("job_id", params.jobId)
+    );
   }
 
   // Sync linked legacy order row
   if (job.order_id) {
-    await admin
-      .from("orders")
-      .update({
-        status: stageToLegacyOrderStatus(params.toStage),
-        updated_at: nowIso,
-      })
-      .eq("id", job.order_id);
-  }
-
-  // Sync company profile `card_process` with actor attribution
-  const milestoneKey = stageToMilestoneKey(params.toStage);
-  if (milestoneKey) {
-    const { data: prof } = await admin
-      .from("profiles")
-      .select("id, business_name, owner_name, referred_by, card_process")
-      .eq("id", job.profile_id)
-      .maybeSingle();
-
-    if (prof) {
-      const nextProcess = applyMilestoneWithAttribution(
-        (prof.card_process || {}) as CardProcessMap,
-        milestoneKey,
-        true,
-        { id: params.actor.id, role: params.actor.role, name: actorName },
-        nowIso
-      );
-      await admin
-        .from("profiles")
-        .update({ card_process: nextProcess })
-        .eq("id", job.profile_id);
-
-      const bizName = prof.business_name || prof.owner_name || "Customer";
-      if (params.toStage === "sent_to_designer") {
-        await createStaffNotification(admin, {
-          recipientRole: "designer",
-          eventType: "job_sent_to_designer",
-          severity: "action_required",
-          title: "New Card Ready for Design & Print",
-          message: `${bizName} (${job.job_type === "free_trial" ? "Free Trial" : job.job_type.replace("_", " ")}, ${job.card_quantity} card${job.card_quantity === 1 ? "" : "s"}) sent to Designer by ${actorName}.`,
-          entityType: "fulfillment_job",
-          entityId: job.id,
-          profileId: job.profile_id,
-        });
-      } else if (
-        params.actor.role === "designer" &&
-        (params.toStage === "printed_ready" || params.toStage === "posted" || params.toStage === "delivered")
-      ) {
-        const label =
-          params.toStage === "printed_ready"
-            ? "Card Printed & Ready"
-            : params.toStage === "posted"
-            ? "Card Posted"
-            : "Card Delivered";
-        await createStaffNotification(admin, {
-          recipientRole: "admin",
-          eventType: `designer_marked_${params.toStage}`,
-          severity: "info",
-          title: `${label}: ${bizName}`,
-          message: `Designer (${actorName}) marked ${bizName} (${job.card_quantity} card${job.card_quantity === 1 ? "" : "s"}) as ${label}${params.trackingNumber ? ` (AWB: ${params.trackingNumber})` : ""}.`,
-          entityType: "fulfillment_job",
-          entityId: job.id,
-          profileId: job.profile_id,
-        });
-
-        if (prof.referred_by && (params.toStage === "posted" || params.toStage === "delivered")) {
-          await createStaffNotification(admin, {
-            recipientRole: "partner",
-            recipientUserId: prof.referred_by,
-            eventType: `partner_card_${params.toStage}`,
-            severity: "info",
-            title: `${label}: ${bizName}`,
-            message: `Your referred customer ${bizName}'s physical card was marked ${label}.`,
-            entityType: "profile",
-            entityId: job.profile_id,
-            profileId: job.profile_id,
-          });
-        }
-      }
-    }
+    sideEffects.push(
+      admin
+        .from("orders")
+        .update({
+          status: stageToLegacyOrderStatus(params.toStage),
+          updated_at: nowIso,
+        })
+        .eq("id", job.order_id)
+    );
   }
 
   // Record audit event
-  await admin.from("fulfillment_events").insert({
-    job_id: params.jobId,
-    actor_id: params.actor.id || null,
-    actor_role: params.actor.role,
-    actor_name: actorName,
-    from_stage: fromStage,
-    to_stage: params.toStage,
-    note: params.note || (params.trackingNumber ? `Courier: ${params.courierName || "Courier"} • ${params.trackingNumber}` : null),
-  });
+  sideEffects.push(
+    admin.from("fulfillment_events").insert({
+      job_id: params.jobId,
+      actor_id: params.actor.id || null,
+      actor_role: params.actor.role,
+      actor_name: actorName,
+      from_stage: fromStage,
+      to_stage: params.toStage,
+      note: params.note || (params.trackingNumber ? `Courier: ${params.courierName || "Courier"} • ${params.trackingNumber}` : null),
+    })
+  );
+
+  // Sync company profile `card_process` with actor attribution, then notify
+  const milestoneKey = stageToMilestoneKey(params.toStage);
+  if (milestoneKey) {
+    sideEffects.push(
+      (async () => {
+        let prof: { business_name?: string | null; owner_name?: string | null; referred_by?: string | null } | null;
+
+        if (params.skipCardProcessSync && params.preloadedProfile) {
+          prof = params.preloadedProfile;
+        } else {
+          const { data } = await admin
+            .from("profiles")
+            .select("id, business_name, owner_name, referred_by, card_process")
+            .eq("id", job.profile_id)
+            .maybeSingle();
+          prof = data;
+          if (data && !params.skipCardProcessSync) {
+            const nextProcess = applyMilestoneWithAttribution(
+              (data.card_process || {}) as CardProcessMap,
+              milestoneKey,
+              true,
+              { id: params.actor.id, role: params.actor.role, name: actorName },
+              nowIso
+            );
+            await admin
+              .from("profiles")
+              .update({ card_process: nextProcess })
+              .eq("id", job.profile_id);
+          }
+        }
+
+        if (!prof) return;
+
+        const bizName = prof.business_name || prof.owner_name || "Customer";
+        const notifications: Promise<void>[] = [];
+        if (params.toStage === "sent_to_designer") {
+          notifications.push(
+            createStaffNotification(admin, {
+              recipientRole: "designer",
+              eventType: "job_sent_to_designer",
+              severity: "action_required",
+              title: "New Card Ready for Design & Print",
+              message: `${bizName} (${job.job_type === "free_trial" ? "Free Trial" : job.job_type.replace("_", " ")}, ${job.card_quantity} card${job.card_quantity === 1 ? "" : "s"}) sent to Designer by ${actorName}.`,
+              entityType: "fulfillment_job",
+              entityId: job.id,
+              profileId: job.profile_id,
+            })
+          );
+        } else if (
+          params.actor.role === "designer" &&
+          (params.toStage === "printed_ready" || params.toStage === "posted" || params.toStage === "delivered")
+        ) {
+          const label =
+            params.toStage === "printed_ready"
+              ? "Card Printed & Ready"
+              : params.toStage === "posted"
+              ? "Card Posted"
+              : "Card Delivered";
+          notifications.push(
+            createStaffNotification(admin, {
+              recipientRole: "admin",
+              eventType: `designer_marked_${params.toStage}`,
+              severity: "info",
+              title: `${label}: ${bizName}`,
+              message: `Designer (${actorName}) marked ${bizName} (${job.card_quantity} card${job.card_quantity === 1 ? "" : "s"}) as ${label}${params.trackingNumber ? ` (AWB: ${params.trackingNumber})` : ""}.`,
+              entityType: "fulfillment_job",
+              entityId: job.id,
+              profileId: job.profile_id,
+            })
+          );
+
+          if (prof.referred_by && (params.toStage === "posted" || params.toStage === "delivered")) {
+            notifications.push(
+              createStaffNotification(admin, {
+                recipientRole: "partner",
+                recipientUserId: prof.referred_by,
+                eventType: `partner_card_${params.toStage}`,
+                severity: "info",
+                title: `${label}: ${bizName}`,
+                message: `Your referred customer ${bizName}'s physical card was marked ${label}.`,
+                entityType: "profile",
+                entityId: job.profile_id,
+                profileId: job.profile_id,
+              })
+            );
+          }
+        }
+        await Promise.all(notifications);
+      })()
+    );
+  }
+
+  await Promise.all(sideEffects);
 
   return { ok: true, job: updatedJob };
 }
@@ -552,17 +596,35 @@ export async function syncMilestoneChange(
     };
   }
 
-  const { data: profile, error: profErr } = await admin
-    .from("profiles")
-    .select("id, business_name, owner_name, subscription_plan, is_member, membership_expires_at, status, referred_by, card_process, default_card_template_url, avatar_url, phone, slug, username")
-    .eq("id", params.profileId)
-    .maybeSingle();
+  const targetStage = milestoneToStage(params.stepKey);
+  const needsJobs = Boolean(targetStage && params.completed);
 
+  // Independent reads, fetched together instead of one after another.
+  const [profileResult, actorName, jobsResult] = await Promise.all([
+    admin
+      .from("profiles")
+      .select("id, business_name, owner_name, subscription_plan, is_member, membership_expires_at, status, referred_by, card_process, default_card_template_url, avatar_url, phone, slug, username")
+      .eq("id", params.profileId)
+      .maybeSingle(),
+    params.actor.name
+      ? Promise.resolve(params.actor.name)
+      : resolveActorName(admin, params.actor.id, params.actor.role),
+    needsJobs
+      ? admin
+          .from("fulfillment_jobs")
+          .select("*")
+          .eq("profile_id", params.profileId)
+          .neq("stage", "cancelled")
+          .order("created_at", { ascending: false })
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
+
+  const { data: profile, error: profErr } = profileResult;
   if (profErr || !profile) {
     return { ok: false, status: 404, error: "Company profile not found." };
   }
 
-  const actorName = params.actor.name || (await resolveActorName(admin, params.actor.id, params.actor.role));
+  const actor = { id: params.actor.id, role: params.actor.role, name: actorName };
   const nowIso = params.completed ? params.date || new Date().toISOString() : new Date().toISOString();
 
   const existingProcess =
@@ -574,76 +636,80 @@ export async function syncMilestoneChange(
     existingProcess,
     params.stepKey,
     params.completed,
-    { id: params.actor.id, role: params.actor.role, name: actorName },
+    actor,
     nowIso
   );
 
-  // Persist to profiles.card_process (with admin notes fallback if migration not yet run)
-  const { error: updErr } = await admin
-    .from("profiles")
-    .update({ card_process: updatedProcess })
-    .eq("id", params.profileId);
+  // All writes below are independent of each other, so they run in parallel.
+  const tasks: PromiseLike<unknown>[] = [];
 
-  if (updErr) {
-    const marker = `__CARD_PROCESS_JSON__:${JSON.stringify(updatedProcess)}`;
-    await admin
-      .from("profile_admin_notes")
-      .upsert(
-        {
-          profile_id: params.profileId,
-          follow_up_notes: marker,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "profile_id" }
-      );
-  }
+  // Persist to profiles.card_process (with admin notes fallback if migration not yet run)
+  tasks.push(
+    (async () => {
+      const { error: updErr } = await admin
+        .from("profiles")
+        .update({ card_process: updatedProcess })
+        .eq("id", params.profileId);
+
+      if (updErr) {
+        const marker = `__CARD_PROCESS_JSON__:${JSON.stringify(updatedProcess)}`;
+        await admin
+          .from("profile_admin_notes")
+          .upsert(
+            {
+              profile_id: params.profileId,
+              follow_up_notes: marker,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "profile_id" }
+          );
+      }
+    })()
+  );
 
   // Sync fulfillment_jobs + orders when marking card production stages
-  const targetStage = milestoneToStage(params.stepKey);
   if (targetStage && params.completed) {
-    const { data: activeJobs } = await admin
-      .from("fulfillment_jobs")
-      .select("id, stage, order_id, job_type, card_quantity")
-      .eq("profile_id", params.profileId)
-      .neq("stage", "cancelled")
-      .order("created_at", { ascending: false });
-
-    const jobs = activeJobs || [];
+    const jobs = (jobsResult.data as any[]) || [];
     if (jobs.length === 0 && targetStage === "sent_to_designer") {
       // Auto-create a fulfillment job if company has none yet (e.g. legacy Pro or Trial)
-      const ownerSlug = profile.username || profile.slug || profile.id;
-      const { data: createdJob } = await admin
-        .from("fulfillment_jobs")
-        .insert({
-          profile_id: params.profileId,
-          job_type: profile.subscription_plan === "trial" ? "free_trial" : "pro_initial",
-          stage: "sent_to_designer",
-          card_quantity: 1,
-          master_template_url: profile.default_card_template_url || null,
-          sent_to_designer_at: nowIso,
-          last_updated_by: params.actor.id || null,
-          last_updated_by_role: params.actor.role,
-          last_updated_by_name: actorName,
-        })
-        .select("id")
-        .single();
+      tasks.push(
+        (async () => {
+          const ownerSlug = profile.username || profile.slug || profile.id;
+          const { data: createdJob } = await admin
+            .from("fulfillment_jobs")
+            .insert({
+              profile_id: params.profileId,
+              job_type: profile.subscription_plan === "trial" ? "free_trial" : "pro_initial",
+              stage: "sent_to_designer",
+              card_quantity: 1,
+              master_template_url: profile.default_card_template_url || null,
+              sent_to_designer_at: nowIso,
+              last_updated_by: params.actor.id || null,
+              last_updated_by_role: params.actor.role,
+              last_updated_by_name: actorName,
+            })
+            .select("id")
+            .single();
 
-      if (createdJob) {
-        await admin.from("fulfillment_job_items").insert({
-          job_id: createdJob.id,
-          profile_id: params.profileId,
-          target_type: "primary",
-          display_name: profile.business_name || profile.owner_name || "Primary Card",
-          designation: profile.owner_name ? `Owner: ${profile.owner_name}` : "Primary Card",
-          phone: profile.phone || null,
-          photo_url: profile.avatar_url || null,
-          public_card_url: buildPublicCardUrl(ownerSlug),
-          design_mode: profile.default_card_template_url ? "company_template" : "team_assist",
-          design_file_url: profile.default_card_template_url || null,
-        });
-      }
+          if (createdJob) {
+            await admin.from("fulfillment_job_items").insert({
+              job_id: createdJob.id,
+              profile_id: params.profileId,
+              target_type: "primary",
+              display_name: profile.business_name || profile.owner_name || "Primary Card",
+              designation: profile.owner_name ? `Owner: ${profile.owner_name}` : "Primary Card",
+              phone: profile.phone || null,
+              photo_url: profile.avatar_url || null,
+              public_card_url: buildPublicCardUrl(ownerSlug),
+              design_mode: profile.default_card_template_url ? "company_template" : "team_assist",
+              design_file_url: profile.default_card_template_url || null,
+            });
+          }
+        })()
+      );
     } else {
-      // Advance open jobs not yet past targetStage
+      // Advance open jobs not yet past targetStage. card_process is written above,
+      // so the transitions skip their own profile read/write.
       for (const j of jobs) {
         const shouldAdvance =
           (targetStage === "sent_to_designer" && j.stage === "awaiting_customer") ||
@@ -652,42 +718,33 @@ export async function syncMilestoneChange(
           (targetStage === "delivered" && j.stage !== "delivered");
 
         if (shouldAdvance) {
-          await transitionFulfillmentJobStage(admin, {
-            jobId: j.id,
-            toStage: targetStage,
-            actor: { id: params.actor.id, role: params.actor.role, name: actorName },
-            note: `Synced from milestone '${params.stepKey}'`,
-          });
+          tasks.push(
+            transitionFulfillmentJobStage(admin, {
+              jobId: j.id,
+              toStage: targetStage,
+              actor,
+              note: `Synced from milestone '${params.stepKey}'`,
+              preloadedJob: j,
+              preloadedProfile: profile,
+              skipCardProcessSync: true,
+            })
+          );
         }
       }
     }
 
     // Legacy orders fallback sync (for environments before migration runs)
     const legacyStatus = stageToLegacyOrderStatus(targetStage);
+    const ordersUpdate = () =>
+      admin.from("orders").update({ status: legacyStatus, updated_at: nowIso }).eq("profile_id", params.profileId);
     if (targetStage === "sent_to_designer") {
-      await admin
-        .from("orders")
-        .update({ status: legacyStatus, updated_at: nowIso })
-        .eq("profile_id", params.profileId)
-        .eq("status", "under_review");
+      tasks.push(ordersUpdate().eq("status", "under_review"));
     } else if (targetStage === "printed_ready") {
-      await admin
-        .from("orders")
-        .update({ status: legacyStatus, updated_at: nowIso })
-        .eq("profile_id", params.profileId)
-        .in("status", ["under_review", "card_designed", "on_work"]);
+      tasks.push(ordersUpdate().in("status", ["under_review", "card_designed", "on_work"]));
     } else if (targetStage === "posted") {
-      await admin
-        .from("orders")
-        .update({ status: legacyStatus, updated_at: nowIso })
-        .eq("profile_id", params.profileId)
-        .in("status", ["under_review", "card_designed", "ready_to_dispatch", "on_work"]);
+      tasks.push(ordersUpdate().in("status", ["under_review", "card_designed", "ready_to_dispatch", "on_work"]));
     } else if (targetStage === "delivered") {
-      await admin
-        .from("orders")
-        .update({ status: legacyStatus, updated_at: nowIso })
-        .eq("profile_id", params.profileId)
-        .neq("status", "cancelled");
+      tasks.push(ordersUpdate().neq("status", "cancelled"));
     }
   }
 
@@ -706,59 +763,71 @@ export async function syncMilestoneChange(
         ? "day_60"
         : "day_90";
 
-    await saveAdminNotes(admin, params.profileId, {
-      milestone: params.completed ? milestoneNum : Math.max(0, milestoneNum - 1),
-      status: params.completed ? "attended" : "unattended",
-      notes: params.completed
-        ? `Follow-up ${milestoneNum} marked attended by ${actorName} (${params.actor.role}) on ${new Date().toLocaleDateString("en-IN")}.`
-        : "",
-    });
+    tasks.push(
+      saveAdminNotes(admin, params.profileId, {
+        milestone: params.completed ? milestoneNum : Math.max(0, milestoneNum - 1),
+        status: params.completed ? "attended" : "unattended",
+        notes: params.completed
+          ? `Follow-up ${milestoneNum} marked attended by ${actorName} (${params.actor.role}) on ${new Date().toLocaleDateString("en-IN")}.`
+          : "",
+      })
+    );
 
-    try {
-      await admin
-        .from("crm_followups")
-        .update({
-          status: params.completed ? "completed" : "pending",
-          completed_by: params.completed ? params.actor.id : null,
-          completed_by_role: params.completed ? params.actor.role : null,
-          completed_at: params.completed ? nowIso : null,
-        })
-        .eq("profile_id", params.profileId)
-        .eq("followup_type", followupType);
-    } catch {
-      // ignore if table not yet migrated
-    }
+    tasks.push(
+      (async () => {
+        try {
+          await admin
+            .from("crm_followups")
+            .update({
+              status: params.completed ? "completed" : "pending",
+              completed_by: params.completed ? params.actor.id : null,
+              completed_by_role: params.completed ? params.actor.role : null,
+              completed_at: params.completed ? nowIso : null,
+            })
+            .eq("profile_id", params.profileId)
+            .eq("followup_type", followupType);
+        } catch {
+          // ignore if table not yet migrated
+        }
+      })()
+    );
   }
 
   // Notify Admin whenever Partner updates a milestone
   const bizName = profile.business_name || profile.owner_name || "Customer";
   if (params.actor.role === "partner" && params.completed) {
-    await createStaffNotification(admin, {
-      recipientRole: "admin",
-      eventType: "partner_milestone_updated",
-      severity: "info",
-      title: `Partner Updated: ${bizName}`,
-      message: `Partner (${actorName}) marked "${params.stepKey.replace(/_/g, " ")}" completed for ${bizName}.`,
-      entityType: "profile",
-      entityId: params.profileId,
-      profileId: params.profileId,
-    });
+    tasks.push(
+      createStaffNotification(admin, {
+        recipientRole: "admin",
+        eventType: "partner_milestone_updated",
+        severity: "info",
+        title: `Partner Updated: ${bizName}`,
+        message: `Partner (${actorName}) marked "${params.stepKey.replace(/_/g, " ")}" completed for ${bizName}.`,
+        entityType: "profile",
+        entityId: params.profileId,
+        profileId: params.profileId,
+      })
+    );
   }
 
   // Ensure Designer gets notified even if fulfillment_jobs wasn't present
   if (params.stepKey === "customer_responded_designing" && params.completed) {
-    await createStaffNotification(admin, {
-      recipientRole: "designer",
-      eventType: "card_sent_to_designer",
-      severity: "action_required",
-      title: `Sent to Designer: ${bizName}`,
-      message: `${bizName} (${profile.subscription_plan === "trial" ? "Free Trial" : "Pro"}) marked ready and sent to Designer by ${actorName}.`,
-      entityType: "profile",
-      entityId: params.profileId,
-      profileId: params.profileId,
-      dedupeKey: `sent_to_designer_${params.profileId}_${nowIso.slice(0, 13)}`,
-    });
+    tasks.push(
+      createStaffNotification(admin, {
+        recipientRole: "designer",
+        eventType: "card_sent_to_designer",
+        severity: "action_required",
+        title: `Sent to Designer: ${bizName}`,
+        message: `${bizName} (${profile.subscription_plan === "trial" ? "Free Trial" : "Pro"}) marked ready and sent to Designer by ${actorName}.`,
+        entityType: "profile",
+        entityId: params.profileId,
+        profileId: params.profileId,
+        dedupeKey: `sent_to_designer_${params.profileId}_${nowIso.slice(0, 13)}`,
+      })
+    );
   }
+
+  await Promise.all(tasks);
 
   return { ok: true, cardProcess: updatedProcess };
 }
