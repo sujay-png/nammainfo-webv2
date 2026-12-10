@@ -390,21 +390,27 @@ function MessageCard({
       <div className="space-y-1.5 px-3.5 pb-3 pt-2.5">
         {withFiles ? (
           <>
+            {/* Main: opens THIS contact's chat with the message (and a short
+                link to the file) typed in. Just press send. */}
+            <button
+              type="button"
+              onClick={() => onSend(text)}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#25D366] text-sm font-semibold text-white transition hover:opacity-90"
+            >
+              <Send size={15} /> Send on WhatsApp
+            </button>
+            {/* The real PDF can only go through the phone's share menu, which
+                can't open a chosen chat: WhatsApp asks who to send it to. */}
             <button
               type="button"
               onClick={onSendWithFiles}
               disabled={!filesReady}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#25D366] text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-60"
             >
-              {filesReady ? <FileText size={15} /> : <Loader2 size={15} className="animate-spin" />}
-              {filesReady ? `Send with ${fileNames.length > 1 ? "files" : "file"}` : "Getting file ready…"}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSend(text)}
-              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-            >
-              <Send size={13} /> Send as link instead (opens their chat)
+              {filesReady ? <FileText size={13} /> : <Loader2 size={13} className="animate-spin" />}
+              {filesReady
+                ? `Send the PDF ${fileNames.length > 1 ? "files" : "file"} instead (you pick the chat)`
+                : "Getting file ready…"}
             </button>
           </>
         ) : (
@@ -557,8 +563,8 @@ function TemplateEditor({
           </div>
         )}
         <span className={ui.hint}>
-          Brochure and uploaded files can be sent as the actual file on phones (&ldquo;Send with file&rdquo;), or as a short
-          link like nammainfo.in/doc/yourname/brochure.
+          Send on WhatsApp opens their chat with a short link like nammainfo.in/doc/yourname/brochure. On phones you can
+          also send the actual PDF; WhatsApp then asks you to pick the chat.
         </span>
       </div>
 

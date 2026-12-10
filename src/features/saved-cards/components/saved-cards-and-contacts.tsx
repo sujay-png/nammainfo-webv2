@@ -439,20 +439,33 @@ function SavedInner() {
       : (() => {
           const used = categories.filter((c) => c !== "All");
           const countIn = (pred: (l: string) => boolean) => whoContacts.filter((c) => pred(c.category)).length;
+          // One section per group: "All <group>", then each of its labels,
+          // so you can pick the whole group or one label inside it.
+          const inGroup = new Set(labelGroups.flatMap((g) => g.labels));
           return [
             { options: [{ value: "All", label: "All labels", count: whoContacts.length }] },
+            ...labelGroups.map((g) => ({
+              title: g.name,
+              options: [
+                {
+                  value: `group:${g.id}`,
+                  label: `All ${g.name}`,
+                  hint: g.labels.length ? undefined : "No labels in this group yet",
+                  count: countIn((l) => g.labels.includes(l)),
+                },
+                ...g.labels.map((l) => ({
+                  value: l,
+                  label: l,
+                  lead: <span className="ml-3"><Dot category={l} /></span>,
+                  count: countIn((x) => x === l),
+                })),
+              ],
+            })),
             {
-              title: "Groups",
-              options: labelGroups.map((g) => ({
-                value: `group:${g.id}`,
-                label: g.name,
-                hint: g.labels.join(", ") || "No labels yet",
-                count: countIn((l) => g.labels.includes(l)),
-              })),
-            },
-            {
-              title: labelGroups.length ? "Labels" : undefined,
-              options: used.map((l) => ({ value: l, label: l, lead: <Dot category={l} />, count: countIn((x) => x === l) })),
+              title: labelGroups.length ? "Other labels" : undefined,
+              options: used
+                .filter((l) => !inGroup.has(l))
+                .map((l) => ({ value: l, label: l, lead: <Dot category={l} />, count: countIn((x) => x === l) })),
             },
           ];
         })();
@@ -469,6 +482,11 @@ function SavedInner() {
   const branchLabel = branchFilter === "all" ? "All" : branchFilter === "main" ? "Main office" : branchName(branchFilter) ?? "Branch";
 
   const labelValue = tab === "cards" ? savedCardCategory : category;
+  // The group being looked at: chosen as a whole, or one of its labels chosen.
+  const activeGroup =
+    labelGroups.find((g) => category === `group:${g.id}`) ??
+    labelGroups.find((g) => g.labels.includes(category)) ??
+    null;
   const showLabelFilter = tab === "cards" ? cardCategories.length > 2 : contacts.length > 0;
   const anyFilter = (showWho && who !== defaultWho) || labelValue !== "All" || (showBranches && branchFilter !== "all");
   function clearFilters() {
@@ -565,6 +583,23 @@ function SavedInner() {
             <FilterButton label="Branch" value={branchLabel} active={branchFilter !== "all"} onClick={() => setPicker("branch")} />
           )}
           {anyFilter && <ClearFilters onClick={clearFilters} />}
+        </FilterRow>
+      )}
+
+      {/* Inside a group: narrow down to one of its labels. */}
+      {tab === "contacts" && activeGroup && (
+        <FilterRow>
+          <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground)]">{activeGroup.name}:</span>
+          <Chip active={category === `group:${activeGroup.id}`} onClick={() => setCategory(`group:${activeGroup.id}`)}>
+            All
+          </Chip>
+          {activeGroup.labels.map((l) => (
+            <Chip key={l} active={category === l} onClick={() => setCategory(l)}>
+              <Dot category={l} />
+              {l}
+              <span className="tabular-nums opacity-60">{whoContacts.filter((c) => c.category === l).length}</span>
+            </Chip>
+          ))}
         </FilterRow>
       )}
 
@@ -901,11 +936,6 @@ function ContactSheet({
             <MessageCircle size={17} /> WhatsApp
           </a>
         )}
-        {contact.email && (
-          <a href={`mailto:${contact.email}`} className={actionBtn}>
-            <Mail size={17} /> Email
-          </a>
-        )}
         <button
           type="button"
           onClick={() => saveContactFromUrl(`/api/vcard/contact/${contact.id}`, `${contact.name || "contact"}.vcf`)}
@@ -975,10 +1005,12 @@ function ContactSheet({
             <span className={ui.label}>Mobile number</span>
             <input value={ePhone} onChange={(e) => setEPhone(e.target.value)} inputMode="tel" placeholder="98450 12345" className={ui.input} />
           </label>
+          {(!contact.phone && contact.email) ? (
           <label className="mt-3 block">
             <span className={ui.label}>Email</span>
             <input value={eEmail} onChange={(e) => setEEmail(e.target.value)} inputMode="email" placeholder="name@company.com" className={ui.input} />
           </label>
+          ) : null}
           {eError && <p className={ui.error}>{eError}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button" onClick={saveDetails} className={`${ui.primary} !h-10 flex-1 !text-sm`}>
@@ -1004,7 +1036,8 @@ function ContactSheet({
             <dd className="tabular-nums">{formatPhone(contact.phone)}</dd>
           </div>
         )}
-        {contact.email && (
+        {/* Email only for contacts who shared no number (their only way to reach them). */}
+        {contact.email && !contact.phone && (
           <div className="flex items-center justify-between gap-4 px-3 py-2.5">
             <dt className="text-[var(--muted-foreground)]">Email</dt>
             <dd className="truncate">{contact.email}</dd>

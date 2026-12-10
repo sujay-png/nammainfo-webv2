@@ -6,7 +6,7 @@ import { useState, useMemo, useEffect } from "react";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 import Image from "next/image";
 import type { Profile, Card, Review, Employee } from "@/supabase/database-types";
-import { initials } from "@/lib/utils";
+import { initials, directionsUrl } from "@/lib/utils";
 import { getTheme } from "@/lib/themes";
 import PublicProfileView from "@/features/public-profile/components/public-profile-view";
 import {
@@ -16,6 +16,7 @@ import {
   Share2,
   Globe,
   MapPin,
+  Navigation,
 } from "lucide-react";
 import type { Branch, BranchSummary } from "@/features/branches/types";
 import { employeePath } from "@/features/branches/lib/paths";
@@ -251,6 +252,22 @@ export default function EmployeeProfileView({
           <span className="text-[10px] font-medium text-[var(--muted-foreground)]">Share</span>
         </button>
       </div>
+
+      {/* Get Directions: the business's Maps link or address (a branch
+          member's card already has the branch's location merged in). */}
+      {directionsUrl(owner) && (
+        <div className="mt-3 px-5">
+          <a
+            href={directionsUrl(owner)!}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card)] py-3 text-xs font-semibold text-[var(--foreground)] transition hover:shadow-card"
+          >
+            <Navigation size={15} />
+            Get Directions
+          </a>
+        </div>
+      )}
 
       {/* ===== COMPANY PROFILE label ===== */}
       <div className="mt-6 px-5">

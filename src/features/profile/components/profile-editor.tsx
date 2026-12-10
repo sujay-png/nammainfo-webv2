@@ -579,10 +579,17 @@ function OwnerProfilePage() {
         </div>
 
         {profileUrl && (
-          <div className="mt-2 flex items-center gap-2 text-xs text-ink-400">
+          <a
+            href={`https://${profileUrl}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-2 text-xs text-ink-400 underline-offset-2 transition hover:text-ink-700 hover:underline"
+            title="Open your page"
+          >
             <Link2 size={12} />
             <span className="font-mono">{profileUrl}</span>
-          </div>
+            <ExternalLink size={11} />
+          </a>
         )}
 
         {/* Stats */}

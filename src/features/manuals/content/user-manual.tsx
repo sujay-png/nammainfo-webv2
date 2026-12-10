@@ -214,7 +214,7 @@ export default function UserManualContent() {
 
         <Sub id="profile-overview" title="The Profile screen">
           <p>
-            Tap <strong>Profile</strong> in the bar at the bottom. At the top are your cover photo, logo, name and link. Below are
+            Tap <strong>Profile</strong> in the bar at the bottom. At the top are your cover photo, logo, name and link (tap the link to open your page as visitors see it). Below are
             sections: <strong>About</strong>, <strong>Social</strong>, <strong>Services &amp; Products</strong>, <strong>Gallery</strong>,{" "}
             <strong>Reviews</strong>, <strong>Banking &amp; Payments</strong> and <strong>Brochure</strong>. Each section has a
             pencil button to edit it and an arrow to open it.
@@ -556,7 +556,7 @@ export default function UserManualContent() {
           </p>
           <p>Tap a contact to:</p>
           <ul>
-            <li><strong>Call</strong>, <strong>WhatsApp</strong> or <strong>Email</strong> them in one tap.</li>
+            <li><strong>Call</strong> or <strong>WhatsApp</strong> them in one tap. (Email isn&apos;t shown, except for a visitor who shared only an email and no number.)</li>
             <li>Give them a <strong>Label</strong>: <strong>New</strong>, <strong>Customer</strong>, <strong>Lead</strong>, or one you create with <strong>New label</strong> (for example <em>Bbb - Ponda</em>).</li>
             <li>
               Write a <strong>Note</strong>, for example <em>Wants a quote for 50 litres</em>. The note saves by itself a second after you
@@ -603,7 +603,9 @@ export default function UserManualContent() {
           </ul>
           <p>
             <strong>Label groups</strong> put related labels together. For example, a group <em>BBB events</em> with <em>Bbb - Ponda</em>,{" "}
-            <em>Bbb - Hyderabad</em> and <em>BBB - Vijayavada</em>. Filter by the group to see all three at once. Inside a contact, labels
+            <em>Bbb - Hyderabad</em> and <em>BBB - Vijayavada</em>. Filter by the group to see all three at once. While a group is picked, a second row shows its labels
+            (<em>All · Bbb - Ponda · Bbb - Hyderabad …</em>) so you can narrow down to one of them; the Label list also shows each group&apos;s
+            labels under it. Inside a contact, labels
             are shown under their group names.
           </p>
           <Steps>
@@ -639,15 +641,14 @@ export default function UserManualContent() {
           <Callout kind="info">
             <p>Messages are saved once and used for every contact. Team members see the same messages with their own name, designation and card link, but only the owner can change them.</p>
           </Callout>
-          <p><strong>Sending your brochure or menu as the actual file:</strong></p>
+          <p><strong>Sending your brochure or menu:</strong></p>
           <ul>
-            <li>On a phone, a message that includes your brochure or an uploaded file (menu, price list) shows <strong>Send with file</strong>. Tap it, choose <strong>WhatsApp</strong>, then pick the person&apos;s chat. The PDF goes as a real attachment with your message.</li>
-            <li>The message is also copied. If WhatsApp shows only the file, paste the message in the chat.</li>
-            <li><strong>Send as link instead</strong> opens their chat directly, with a short link such as <em>nammainfo.in/doc/yourname/brochure</em>. The link always opens your latest file, even after you replace it.</li>
+            <li><strong>Send on WhatsApp</strong> opens that person&apos;s chat directly, with the message and a short link such as <em>nammainfo.in/doc/yourname/brochure</em> already typed: just press send. The link always opens your latest file, even after you replace it.</li>
+            <li>On a phone you can tap <strong>Send the PDF file instead</strong> to send the actual file. WhatsApp then asks you to pick the chat, because a website can&apos;t send a file straight into one person&apos;s chat. The message is also copied; if WhatsApp shows only the file, paste it in the chat.</li>
             <li>On a computer, messages are sent with the short links.</li>
           </ul>
           <Callout kind="tip">
-            <p>Team members&apos; cards now also show <strong>Share your details</strong> and <strong>Create your own Namma Info profile</strong> at the bottom. Details shared there go to that team member&apos;s contacts.</p>
+            <p>Team members&apos; cards also show <strong>Get Directions</strong> (your Maps link, or their branch&apos;s), and <strong>Share your details</strong> and <strong>Create your own Namma Info profile</strong> at the bottom. Details shared there go to that team member&apos;s contacts.</p>
           </Callout>
         </Sub>
 
