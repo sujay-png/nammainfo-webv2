@@ -1544,7 +1544,7 @@ Eagerly waiting for your response.`;
                                 </span>
                                 {emp.slug && (
                                   <a
-                                    href={`/${emp.slug}`}
+                                    href={buildPublicCardUrl(current.username || current.slug || current.id, emp.slug)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
