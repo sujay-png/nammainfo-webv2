@@ -485,7 +485,7 @@ export async function transitionFulfillmentJobStage(
         } else {
           const { data } = await admin
             .from("profiles")
-            .select("id, business_name, owner_name, referred_by, card_process")
+            .select("id, business_name, owner_name, referred_by, card_process, subscription_plan")
             .eq("id", job.profile_id)
             .maybeSingle();
           prof = data;
@@ -495,7 +495,8 @@ export async function transitionFulfillmentJobStage(
               milestoneKey,
               true,
               { id: params.actor.id, role: params.actor.role, name: actorName },
-              nowIso
+              nowIso,
+              (data as any).subscription_plan
             );
             await admin
               .from("profiles")
@@ -637,7 +638,8 @@ export async function syncMilestoneChange(
     params.stepKey,
     params.completed,
     actor,
-    nowIso
+    nowIso,
+    profile.subscription_plan
   );
 
   // All writes below are independent of each other, so they run in parallel.
@@ -869,14 +871,14 @@ async function mirrorMilestoneToBundledEmployees(
     if (bundled.size === 0) return;
     const { data: rows } = await admin
       .from("employees")
-      .select("id, card_process")
+      .select("id, card_process, plan")
       .eq("owner_id", params.profileId)
       .in("id", Array.from(bundled));
     await Promise.all(
       (rows || []).map((row: any) => {
         const existing =
           row.card_process && typeof row.card_process === "object" ? (row.card_process as CardProcessMap) : {};
-        const next = applyMilestoneWithAttribution(existing, params.stepKey, params.completed, params.actor, params.nowIso);
+        const next = applyMilestoneWithAttribution(existing, params.stepKey, params.completed, params.actor, params.nowIso, row.plan);
         return admin.from("employees").update({ card_process: next }).eq("id", row.id);
       })
     );
@@ -912,7 +914,7 @@ export async function syncEmployeeMilestoneChange(
   const [{ data: employee, error: empErr }, actorName] = await Promise.all([
     admin
       .from("employees")
-      .select("id, owner_id, card_process")
+      .select("id, owner_id, card_process, plan")
       .eq("id", params.employeeId)
       .eq("owner_id", params.profileId)
       .maybeSingle(),
@@ -938,7 +940,8 @@ export async function syncEmployeeMilestoneChange(
     params.stepKey,
     params.completed,
     { id: params.actor.id, role: params.actor.role, name: actorName },
-    nowIso
+    nowIso,
+    (employee as any).plan
   );
 
   const { error: updErr } = await admin

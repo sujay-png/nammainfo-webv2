@@ -249,24 +249,66 @@ export function canRoleTransitionStage(
 }
 
 /**
- * Updates a card_process JSONB map with role/actor attribution and cascades
- * stage completion cleanly when marking forward steps.
+ * Card steps happen in this order. Marking a step done also marks every open
+ * step before it; marking it not done also clears every step after it.
+ * "pro_active" is not part of the chain: it follows the payment, not card work.
+ * Pro plans have no greeting step.
+ */
+const MILESTONE_CHAIN: readonly CardProcessStepKey[] = [
+  "greetings_sent",
+  "customer_responded_designing",
+  "card_printed_approved",
+  "card_posted",
+  "card_delivered",
+  "followup_1_done",
+  "followup_2_done",
+  "followup_3_done",
+];
+
+export function milestoneChainFor(plan?: string | null): readonly CardProcessStepKey[] {
+  return plan === "trial" ? MILESTONE_CHAIN : MILESTONE_CHAIN.filter((k) => k !== "greetings_sent");
+}
+
+/** Steps that change along with `stepKey` (not including it), given what is already done. */
+export function cascadedMilestoneKeys(
+  existing: CardProcessMap | null | undefined,
+  stepKey: string,
+  completed: boolean,
+  plan?: string | null
+): CardProcessStepKey[] {
+  const chain = milestoneChainFor(plan);
+  const idx = chain.indexOf(stepKey as CardProcessStepKey);
+  if (idx === -1) return [];
+  const done = (k: string) => Boolean(existing?.[k]?.completed);
+  return completed
+    ? chain.slice(0, idx).filter((k) => !done(k))
+    : chain.slice(idx + 1).filter((k) => done(k));
+}
+
+/**
+ * Updates a card_process JSONB map with role/actor attribution. Earlier open
+ * steps are marked along with it, and later steps are cleared when a step is
+ * reverted (see MILESTONE_CHAIN), so the status never has gaps.
  */
 export function applyMilestoneWithAttribution(
   existing: CardProcessMap | null | undefined,
   stepKey: CardProcessStepKey,
   completed: boolean,
   actor: { id?: string | null; role: StaffRole; name?: string | null },
-  timestamp: string = new Date().toISOString()
+  timestamp: string = new Date().toISOString(),
+  plan?: string | null
 ): CardProcessMap {
   const next: CardProcessMap = { ...(existing || {}) };
-  next[stepKey] = {
+  const entry: CardProcessEntry = {
     completed,
     updated_at: completed ? timestamp : null,
     updated_by_id: actor.id || null,
     updated_by_role: actor.role,
     updated_by_name: actor.name || null,
   };
+  for (const key of [stepKey, ...cascadedMilestoneKeys(existing, stepKey, completed, plan)]) {
+    next[key] = { ...entry };
+  }
   return next;
 }
 

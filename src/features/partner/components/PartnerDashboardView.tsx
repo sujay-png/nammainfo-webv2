@@ -52,6 +52,7 @@ import {
   type CouponDiscountTier,
 } from "@/lib/coupons/tiers";
 import { buildPartnerRefSuffix } from "@/lib/affiliate/requests";
+import { applyMilestoneWithAttribution, type CardProcessStepKey } from "@/lib/fulfillment/state-machine";
 
 export interface ReferralUser {
   id: string;
@@ -651,13 +652,15 @@ export function PartnerDashboardView() {
     const nowIso = new Date().toISOString();
 
     const existingProcess = selectedUser.cardProcess || {};
-    const updatedProcess = {
-      ...existingProcess,
-      [stepKey]: {
-        completed,
-        updated_at: completed ? nowIso : null,
-      },
-    };
+    // Earlier open steps are marked too, and later ones cleared on revert (same rule as the server).
+    const updatedProcess = applyMilestoneWithAttribution(
+      existingProcess,
+      stepKey as CardProcessStepKey,
+      completed,
+      { role: "partner" },
+      nowIso,
+      selectedUser.userPlan
+    );
 
     // Optimistic UI update
     setSelectedUser((prev) => prev ? { ...prev, cardProcess: updatedProcess } : null);
@@ -674,6 +677,13 @@ export function PartnerDashboardView() {
       const data = await res.json();
       if (!res.ok || data.error) {
         throw new Error(data.error || "Failed to update milestone");
+      }
+      if (data.cardProcess && typeof data.cardProcess === "object") {
+        const saved = data.cardProcess;
+        setSelectedUser((prev) => (prev ? { ...prev, cardProcess: saved } : null));
+        setReferrals((prev) =>
+          prev.map((r) => (r.referredUserId === selectedUser.referredUserId ? { ...r, cardProcess: saved } : r))
+        );
       }
     } catch (err: any) {
       alert(`Milestone update failed: ${err.message}`);

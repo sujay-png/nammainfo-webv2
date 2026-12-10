@@ -43,6 +43,12 @@ import type {
 } from "@/admin/entities/company/model/types";
 import { CompanyQrCardRow } from "./CompanyQrCardRow";
 import { buildPublicCardUrl } from "@/admin/shared/lib/card-urls";
+import {
+  applyMilestoneWithAttribution,
+  cascadedMilestoneKeys,
+  type CardProcessStepKey,
+  type StaffRole,
+} from "@/lib/fulfillment/state-machine";
 
 interface CompanyDetailModalProps {
   company: Company | null;
@@ -459,37 +465,42 @@ Eagerly waiting for your response.`;
     setTogglingMilestoneKey(stepKey);
     const nowIso = new Date().toISOString();
     const existingProcess = current.cardProcess || {};
-    const updatedProcess = {
-      ...existingProcess,
-      [stepKey]: {
-        completed,
-        updated_at: completed ? nowIso : null,
-        updated_by_role: userRole,
-      },
-    };
+    const actor = { role: userRole as StaffRole };
+    // Earlier open steps are marked too, and later ones cleared on revert (same rule as the server).
+    const updatedProcess = applyMilestoneWithAttribution(
+      existingProcess,
+      stepKey as CardProcessStepKey,
+      completed,
+      actor,
+      nowIso,
+      current.subscriptionPlan
+    );
 
     // Team cards bought together with the primary card follow its status (the server does the same).
-    const mirrorToBundled = (employees: CompanyWithEmployees["employees"], entry: any) =>
-      (employees || []).map((e) =>
-        e.boughtWithPrimary ? { ...e, cardProcess: { ...(e.cardProcess || {}), [stepKey]: entry } } : e
-      );
     const existingEmployees = current.employees || [];
+    const mirroredEmployees = existingEmployees.map((e) =>
+      e.boughtWithPrimary
+        ? {
+            ...e,
+            cardProcess: applyMilestoneWithAttribution(
+              e.cardProcess || {},
+              stepKey as CardProcessStepKey,
+              completed,
+              actor,
+              nowIso,
+              e.plan
+            ),
+          }
+        : e
+    );
 
     // Optimistic UI update
-    setDetails((prev) =>
-      prev
-        ? { ...prev, cardProcess: updatedProcess, employees: mirrorToBundled(prev.employees, updatedProcess[stepKey]) }
-        : null
-    );
+    setDetails((prev) => (prev ? { ...prev, cardProcess: updatedProcess, employees: mirroredEmployees } : null));
 
     try {
       const res = await updateCompanyCardProcessStep(current.id, stepKey, completed, completed ? nowIso : undefined);
       const finalProcess = res.cardProcess || updatedProcess;
-      setDetails((prev) =>
-        prev
-          ? { ...prev, cardProcess: finalProcess, employees: mirrorToBundled(prev.employees, finalProcess[stepKey]) }
-          : null
-      );
+      setDetails((prev) => (prev ? { ...prev, cardProcess: finalProcess } : null));
 
       // Patch the row in the companies list in place. No full list reload: that
       // re-downloads every company just to reflect one changed milestone.
@@ -518,10 +529,14 @@ Eagerly waiting for your response.`;
     const employees = current.employees || [];
     const target = employees.find((e) => e.id === employeeId);
     const existingProcess = target?.cardProcess || {};
-    const optimistic = {
-      ...existingProcess,
-      [stepKey]: { completed, updated_at: completed ? nowIso : null, updated_by_role: userRole },
-    };
+    const optimistic = applyMilestoneWithAttribution(
+      existingProcess,
+      stepKey as CardProcessStepKey,
+      completed,
+      { role: userRole as StaffRole },
+      nowIso,
+      target?.plan
+    );
     const setEmployeeProcess = (process: Record<string, any>) =>
       setDetails((prev) =>
         prev
@@ -1785,6 +1800,25 @@ Eagerly waiting for your response.`;
                         : ""
                     }`}
               </p>
+              {(() => {
+                const emp = confirmStepModal.employeeId
+                  ? (current.employees || []).find((e) => e.id === confirmStepModal.employeeId)
+                  : null;
+                const keys = cascadedMilestoneKeys(
+                  emp ? emp.cardProcess : current.cardProcess,
+                  confirmStepModal.stepKey,
+                  confirmStepModal.targetCompleted,
+                  emp ? emp.plan : current.subscriptionPlan
+                );
+                if (keys.length === 0) return null;
+                const titleOf = (k: string) => TRIAL_LIFECYCLE_STEPS.find((s) => s.key === k)?.title || k;
+                return (
+                  <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                    {confirmStepModal.targetCompleted ? "Earlier steps also marked: " : "Later steps also cleared: "}
+                    <span className="text-[var(--foreground)]">{keys.map(titleOf).join(", ")}</span>
+                  </p>
+                );
+              })()}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border)]">
