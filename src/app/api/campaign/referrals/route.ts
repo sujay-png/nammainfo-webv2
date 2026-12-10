@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { directReferrerSharePercent, fetchEarningsFor } from "@/lib/referrals/earnings";
 import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
@@ -18,7 +19,13 @@ export async function GET(request: Request) {
     const userId = auth.userId;
 
     // 1. Fetch referrals (paged, explicit columns), withdrawals (paged) and employee link in parallel
-    const [{ data: rawReferrals, error: refError }, { data: withdrawals }, { data: empRow }] =
+    const [
+      { data: rawReferrals, error: refError },
+      { data: withdrawals },
+      { data: empRow },
+      myEarnings,
+      myDirectShare,
+    ] =
       await Promise.all([
         fetchAllRows((from, to) =>
           admin
@@ -45,6 +52,9 @@ export async function GET(request: Request) {
           .select("id, name, slug, owner_id, branch_id")
           .eq("user_id", userId)
           .maybeSingle(),
+        // Split earnings (null before the migration runs) and this partner's share as direct referrer.
+        fetchEarningsFor(admin, userId),
+        directReferrerSharePercent(admin, userId),
       ]);
 
     if (refError) {
@@ -59,7 +69,7 @@ export async function GET(request: Request) {
     let profileMap = new Map<string, any>();
     let employeesMap = new Map<string, any[]>();
 
-    const [{ data: profiles }, { data: employees }, { data: ownerProf }, { data: empBranch }] =
+    const [{ data: profiles }, { data: employees }, { data: ownerProf }, { data: empBranch }, { data: downstreamRefs }] =
       await Promise.all([
         refereeUserIds.length > 0
           ? admin
@@ -89,7 +99,38 @@ export async function GET(request: Request) {
               .eq("id", empRow.branch_id)
               .maybeSingle()
           : Promise.resolve({ data: null as any }),
+        // How many people each of your referrals has referred (names are not shown, only the count).
+        refereeUserIds.length > 0
+          ? fetchAllRows((from, to) =>
+              admin
+                .from("referrals")
+                .select("id, campaign_manager_id")
+                .in("campaign_manager_id", refereeUserIds)
+                .order("id", { ascending: true })
+                .range(from, to)
+            )
+          : Promise.resolve({ data: [] as any[], error: null }),
       ]);
+
+    const referCountByUser = new Map<string, number>();
+    (downstreamRefs || []).forEach((r: any) => {
+      referCountByUser.set(r.campaign_manager_id, (referCountByUser.get(r.campaign_manager_id) || 0) + 1);
+    });
+
+    // Your earnings per referral, and per person they came through (their own purchase + their network).
+    const earnedByReferral = new Map<string, number>();
+    const earnedThroughUser = new Map<string, number>();
+    let totalEarned = 0;
+    let networkEarned = 0;
+    (myEarnings || []).forEach((e) => {
+      totalEarned += e.amount;
+      if (e.level > 1) networkEarned += e.amount;
+      earnedByReferral.set(e.referral_id, (earnedByReferral.get(e.referral_id) || 0) + e.amount);
+      if (e.via_user_id) {
+        earnedThroughUser.set(e.via_user_id, (earnedThroughUser.get(e.via_user_id) || 0) + e.amount);
+      }
+    });
+    const shareFactor = myEarnings ? myDirectShare / 100 : 1;
 
     if (profiles) {
       profiles.forEach((p: any) => profileMap.set(p.id, p));
@@ -154,8 +195,11 @@ export async function GET(request: Request) {
         currentStatus = "free";
       }
 
-      const pendingAmount = Number(r.amount_pending) || 0;
-      const convertedAmount = Number(r.amount_converted) || 0;
+      // Your share only: the rest of each referral goes to the people above you.
+      const pendingAmount = Math.round((Number(r.amount_pending) || 0) * shareFactor);
+      const convertedAmount = myEarnings
+        ? earnedByReferral.get(r.id) || 0
+        : Number(r.amount_converted) || 0;
       totalPendingAmount += pendingAmount;
       totalConvertedAmount += convertedAmount;
 
@@ -165,7 +209,7 @@ export async function GET(request: Request) {
         const diff = expTime - now;
         if (diff > 0 && diff <= sixtyDaysMs) {
           upcomingRenewalsCount++;
-          const amountYouGet = currentStatus === "pro" ? 500 : 0;
+          const amountYouGet = currentStatus === "pro" ? Math.round(500 * shareFactor) : 0;
           const daysRemaining = Math.ceil(diff / (24 * 60 * 60 * 1000));
 
           if (!nextUpcomingRenewal || expTime < new Date(nextUpcomingRenewal.date!).getTime()) {
@@ -217,6 +261,9 @@ export async function GET(request: Request) {
         subscriptionStartedAt: p.subscription_started_at || null,
         renewalAmount,
         cardProcess: p.card_process || {},
+        // People this referral has referred, and everything you earned through them.
+        referCount: referCountByUser.get(r.referred_user_id) || 0,
+        earnedThrough: myEarnings ? earnedThroughUser.get(r.referred_user_id) || 0 : convertedAmount,
         teamCount,
         teamMembers: team.map((t) => ({
           id: t.id,
@@ -229,6 +276,8 @@ export async function GET(request: Request) {
       };
     });
 
+    // Total earned includes your network (people your referrals referred).
+    if (myEarnings) totalConvertedAmount = totalEarned;
     const withdrawableBalance = Math.max(0, totalConvertedAmount - totalTransferred);
 
     // Resolve public referral slug (preferring live profile username / card slug, and employee path for employee Partners)
@@ -266,6 +315,8 @@ export async function GET(request: Request) {
         upcomingRenewalsCount,
         nextUpcomingRenewal,
         revenueThroughReferrals: totalConvertedAmount,
+        networkEarnings: networkEarned,
+        directSharePercent: myDirectShare,
         amountPending: totalPendingAmount,
         amountTransferred: totalTransferred,
         withdrawableBalance,

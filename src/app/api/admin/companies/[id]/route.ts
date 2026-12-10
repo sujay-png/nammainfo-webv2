@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { fetchBundledEmployeeIds } from "@/lib/fulfillment/service";
 import { requireAdminAuth, requireStaffAuth } from "@/admin/shared/lib/admin-auth";
 import type { CompanyWithEmployees, AccountStatus, SubscriptionPlanType } from "@/admin/entities/company/model/types";
 import type { AdminEmployee } from "@/admin/entities/employee/model/types";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 const COMPANY_DETAIL_PROFILE_COLUMNS =
   "id, is_admin, role, subscription_plan, is_member, status, subscription_started_at, membership_expires_at, trial_approved_at, purchased_id_count, card_process, referred_by, referred_by_code, default_card_template_url, next_followup_at, next_followup_note, business_name, owner_name, email, phone, username, slug, created_at, avatar_url, logo_url, trial_status, trial_coupon_code, trial_requested_at, trial_extension_days, trial_follow_up_milestone, trial_follow_up_status, trial_follow_up_notes";
 const COMPANY_DETAIL_EMPLOYEE_COLUMNS =
-  "id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, is_active, plan, status, subscription_started_at, subscription_expires_at, created_at";
+  "id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, is_active, plan, status, subscription_started_at, subscription_expires_at, created_at, card_process";
 
 export async function GET(
   request: Request,
@@ -59,7 +60,7 @@ export async function GET(
     let cardProcess = (p.card_process && typeof p.card_process === "object") ? p.card_process : {};
     const needsCardProcessNote = Object.keys(cardProcess).length === 0;
 
-    const [empRes, adminNotesRes, partnerRes] = await Promise.all([
+    const [empRes, adminNotesRes, partnerRes, bundledIds] = await Promise.all([
       supabase
         .from("employees")
         .select(COMPANY_DETAIL_EMPLOYEE_COLUMNS)
@@ -79,6 +80,8 @@ export async function GET(
             .eq("id", p.referred_by)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
+      // Team cards bought within 1 hour of the primary card follow its status.
+      fetchBundledEmployeeIds(supabase, p.id),
     ]);
 
     let rawEmployees: any[] | null = empRes.data as any[] | null;
@@ -151,6 +154,8 @@ export async function GET(
         subscriptionExpiresAt: e.subscription_expires_at || p.membership_expires_at,
         status: e.status || (isActive ? (isPremium ? "active" : "unassigned") : "suspended"),
         createdAt: e.created_at,
+        cardProcess: e.card_process && typeof e.card_process === "object" ? e.card_process : {},
+        boughtWithPrimary: bundledIds.has(e.id),
       };
     });
 

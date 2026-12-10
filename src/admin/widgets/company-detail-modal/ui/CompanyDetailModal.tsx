@@ -17,6 +17,8 @@ import {
   Download,
   Lock,
   MessageCircle,
+  ArrowLeft,
+  ChevronRight,
 } from "lucide-react";
 import { Modal } from "@/admin/shared/ui/Modal";
 import { Badge } from "@/admin/shared/ui/Badge";
@@ -31,6 +33,7 @@ import {
   updateCompanyValidity,
   updateEmployeeValidity,
   updateCompanyCardProcessStep,
+  updateEmployeeCardProcessStep,
   invalidateCompanyDetailsCache,
 } from "@/admin/entities/company/api/company-api";
 import type {
@@ -51,6 +54,10 @@ interface CompanyDetailModalProps {
   readOnly?: boolean;
   userRole?: "admin" | "designer";
   initialTab?: "status" | "overview" | "subscription" | "employees" | "qrcodes";
+  /** Open straight on this team member's card status (Team Members tab). */
+  initialEmployeeId?: string;
+  /** Label for the button that closes the details and returns to where the admin came from. */
+  backLabel?: string;
 }
 
 export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
@@ -63,6 +70,8 @@ export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
   readOnly = false,
   userRole = "admin",
   initialTab,
+  initialEmployeeId,
+  backLabel,
 }) => {
   const isDesignerMode = userRole === "designer";
   const isReadOnlySubscription = readOnly || isDesignerMode;
@@ -105,8 +114,12 @@ export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
   const [savingFollowup, setSavingFollowup] = useState<boolean>(false);
   const [followupFeedback, setFollowupFeedback] = useState<string | null>(null);
 
-  // State for milestone confirmation modal
+  // Team member whose card status is open in the Team Members tab (null = the list).
+  const [statusEmployeeId, setStatusEmployeeId] = useState<string | null>(null);
+
+  // State for milestone confirmation modal (employeeId set = a team member's step)
   const [confirmStepModal, setConfirmStepModal] = useState<{
+    employeeId?: string;
     stepKey: string;
     title: string;
     targetCompleted: boolean;
@@ -121,7 +134,10 @@ export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
   // Instantly initialize form values & details from company props (0ms wait)
   useEffect(() => {
     if (company && isOpen) {
-      if (initialTab && !(isReadOnlySubscription && initialTab === "subscription")) {
+      setStatusEmployeeId(initialEmployeeId || null);
+      if (initialEmployeeId) {
+        setActiveTab("employees");
+      } else if (initialTab && !(isReadOnlySubscription && initialTab === "subscription")) {
         setActiveTab(initialTab);
       } else if (company.subscriptionPlan === "free") {
         setActiveTab("overview");
@@ -175,7 +191,7 @@ export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
       setDetails(null);
       setSavedSuccess(false);
     }
-  }, [company, isOpen, initialTab]);
+  }, [company, isOpen, initialTab, initialEmployeeId]);
 
   if (!company) return null;
 
@@ -452,13 +468,28 @@ Eagerly waiting for your response.`;
       },
     };
 
+    // Team cards bought together with the primary card follow its status (the server does the same).
+    const mirrorToBundled = (employees: CompanyWithEmployees["employees"], entry: any) =>
+      (employees || []).map((e) =>
+        e.boughtWithPrimary ? { ...e, cardProcess: { ...(e.cardProcess || {}), [stepKey]: entry } } : e
+      );
+    const existingEmployees = current.employees || [];
+
     // Optimistic UI update
-    setDetails((prev) => (prev ? { ...prev, cardProcess: updatedProcess } : null));
+    setDetails((prev) =>
+      prev
+        ? { ...prev, cardProcess: updatedProcess, employees: mirrorToBundled(prev.employees, updatedProcess[stepKey]) }
+        : null
+    );
 
     try {
       const res = await updateCompanyCardProcessStep(current.id, stepKey, completed, completed ? nowIso : undefined);
       const finalProcess = res.cardProcess || updatedProcess;
-      setDetails((prev) => (prev ? { ...prev, cardProcess: finalProcess } : null));
+      setDetails((prev) =>
+        prev
+          ? { ...prev, cardProcess: finalProcess, employees: mirrorToBundled(prev.employees, finalProcess[stepKey]) }
+          : null
+      );
 
       // Patch the row in the companies list in place. No full list reload: that
       // re-downloads every company just to reflect one changed milestone.
@@ -472,7 +503,42 @@ Eagerly waiting for your response.`;
       }
     } catch (err: any) {
       alert(`Failed to update milestone: ${err.message}`);
-      setDetails((prev) => (prev ? { ...prev, cardProcess: existingProcess } : null));
+      setDetails((prev) => (prev ? { ...prev, cardProcess: existingProcess, employees: existingEmployees } : null));
+    } finally {
+      setTogglingMilestoneKey(null);
+    }
+  };
+
+  // Toggle one card status step for a single team member
+  const handleToggleEmployeeStep = async (employeeId: string, stepKey: string, completed: boolean) => {
+    if (!canToggleMilestone(stepKey)) return;
+    const toggleKey = `${employeeId}:${stepKey}`;
+    setTogglingMilestoneKey(toggleKey);
+    const nowIso = new Date().toISOString();
+    const employees = current.employees || [];
+    const target = employees.find((e) => e.id === employeeId);
+    const existingProcess = target?.cardProcess || {};
+    const optimistic = {
+      ...existingProcess,
+      [stepKey]: { completed, updated_at: completed ? nowIso : null, updated_by_role: userRole },
+    };
+    const setEmployeeProcess = (process: Record<string, any>) =>
+      setDetails((prev) =>
+        prev
+          ? {
+              ...prev,
+              employees: (prev.employees || []).map((e) => (e.id === employeeId ? { ...e, cardProcess: process } : e)),
+            }
+          : null
+      );
+
+    setEmployeeProcess(optimistic);
+    try {
+      const res = await updateEmployeeCardProcessStep(current.id, employeeId, stepKey, completed, completed ? nowIso : undefined);
+      setEmployeeProcess(res.cardProcess || optimistic);
+    } catch (err: any) {
+      alert(`Failed to update team member status: ${err.message}`);
+      setEmployeeProcess(existingProcess);
     } finally {
       setTogglingMilestoneKey(null);
     }
@@ -619,6 +685,20 @@ Eagerly waiting for your response.`;
     ? PRO_LIFECYCLE_STEPS
     : TRIAL_LIFECYCLE_STEPS;
 
+  // Team member card status: same steps as the company, chosen by the member's own plan.
+  const statusEmployee = statusEmployeeId
+    ? (current.employees || []).find((e) => e.id === statusEmployeeId) || null
+    : null;
+  const showEmployeeStatus = Boolean(statusEmployeeId) && (Boolean(statusEmployee) || loading);
+  const employeeStepsFor = (emp: NonNullable<typeof statusEmployee>) =>
+    (emp.plan === "trial" ? TRIAL_LIFECYCLE_STEPS : PRO_LIFECYCLE_STEPS).map((step) =>
+      step.key === "pro_active" ? { ...step, fallbackDate: emp.subscriptionStartedAt || step.fallbackDate } : step
+    );
+  const employeeStepDone = (emp: NonNullable<typeof statusEmployee>, step: { key: string; isAuto?: boolean }) => {
+    const data = emp.cardProcess?.[step.key];
+    return Boolean(data?.completed || (step.isAuto && data?.completed !== false));
+  };
+
   return (
     <>
       <Modal isOpen={isOpen} onClose={onClose} maxWidth="3xl">
@@ -722,7 +802,10 @@ Eagerly waiting for your response.`;
               </button>
             )}
             <button
-              onClick={() => setActiveTab("employees")}
+              onClick={() => {
+                setActiveTab("employees");
+                setStatusEmployeeId(null);
+              }}
               className={`border-b-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-all whitespace-nowrap ${
                 activeTab === "employees"
                   ? "border-[var(--foreground)] text-[var(--foreground)]"
@@ -1235,7 +1318,157 @@ Eagerly waiting for your response.`;
           )}
 
           {/* Tab 3: Team Members List */}
-          {activeTab === "employees" && (
+          {activeTab === "employees" && showEmployeeStatus && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => (backLabel && statusEmployeeId === initialEmployeeId ? onClose() : setStatusEmployeeId(null))}
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors cursor-pointer"
+                >
+                  <ArrowLeft size={13} />
+                  <span>{backLabel && statusEmployeeId === initialEmployeeId ? backLabel : "All team members"}</span>
+                </button>
+                {backLabel && statusEmployeeId === initialEmployeeId && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusEmployeeId(null)}
+                    className="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline underline-offset-2 cursor-pointer"
+                  >
+                    See all team members
+                  </button>
+                )}
+              </div>
+
+              {!statusEmployee ? (
+                <div className="flex items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--card)] py-10 text-xs text-[var(--muted-foreground)]">
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>Loading team member...</span>
+                </div>
+              ) : (
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 space-y-5">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[5px] bg-[var(--accent)] font-headline text-xs font-bold text-[var(--foreground)] border border-[var(--border)] overflow-hidden">
+                      {statusEmployee.avatarUrl ? (
+                        <img src={statusEmployee.avatarUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        statusEmployee.name.charAt(0).toUpperCase()
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h4 className="font-headline text-sm font-bold text-[var(--foreground)] truncate">
+                        {statusEmployee.name}
+                      </h4>
+                      <p className="text-[11px] text-[var(--muted-foreground)] truncate">
+                        {statusEmployee.designation || "Team Member"} • Team card status
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-[4px] border border-[var(--border)] bg-[var(--accent)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--foreground)]">
+                      {statusEmployee.plan === "trial" ? "Free Trial" : statusEmployee.plan === "free" ? "Free Plan" : "Pro Card"}
+                    </span>
+                  </div>
+
+                  {statusEmployee.boughtWithPrimary && (
+                    <div className="rounded-[5px] border border-[var(--border)] bg-[var(--accent)]/40 px-3.5 py-2.5 text-[11px] text-[var(--muted-foreground)] leading-relaxed">
+                      <span className="font-semibold text-[var(--foreground)]">Bought together with the primary card.</span>{" "}
+                      Marking the company&apos;s status also marks this card. You can still change this card on its own here.
+                    </div>
+                  )}
+
+                  {current.subscriptionPlan === "free" || isExpired || statusEmployee.plan === "free" ? (
+                    <div className="flex items-start gap-2.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] p-3.5 text-xs text-[var(--muted-foreground)]">
+                      <Lock size={14} className="mt-0.5 shrink-0" />
+                      <span>
+                        {statusEmployee.plan === "free"
+                          ? "This team member is on the Free Plan, so there is no physical card to track. Set them to Pro or Free Trial in the team list first."
+                          : "Card status is locked while the company is on the Free Plan or expired."}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="relative space-y-6 before:absolute before:left-[15px] before:top-4 before:bottom-4 before:w-[2px] before:bg-[var(--border)]">
+                      {employeeStepsFor(statusEmployee).map((step) => {
+                        const stepData = statusEmployee.cardProcess?.[step.key];
+                        const isCompleted = employeeStepDone(statusEmployee, step);
+                        const formattedDate = formatStepTimestamp(stepData?.updated_at || (step.isAuto ? step.fallbackDate : null));
+                        const updatedByLabel = stepData?.updated_by_role
+                          ? `by ${stepData.updated_by_role.charAt(0).toUpperCase() + stepData.updated_by_role.slice(1)}${stepData.updated_by_name ? ` (${stepData.updated_by_name})` : ""}`
+                          : null;
+                        const isToggling = togglingMilestoneKey === `${statusEmployee.id}:${step.key}`;
+                        const stepEditable = canToggleMilestone(step.key);
+                        const askConfirm = () => {
+                          if (!stepEditable || isToggling) return;
+                          setConfirmStepModal({
+                            employeeId: statusEmployee.id,
+                            stepKey: step.key,
+                            title: step.title,
+                            targetCompleted: !isCompleted,
+                          });
+                        };
+
+                        return (
+                          <div key={step.key} className="relative flex items-start gap-4 group">
+                            <button
+                              type="button"
+                              onClick={askConfirm}
+                              disabled={!stepEditable || isToggling}
+                              className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all ${
+                                stepEditable ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+                              } ${
+                                isCompleted
+                                  ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)] shadow-xs"
+                                  : "border-[var(--border)] bg-[var(--background)] hover:border-[var(--foreground)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                              }`}
+                              title={!stepEditable ? "Managed by Admin" : isCompleted ? "Click to revert" : "Click to mark completed"}
+                            >
+                              {isToggling ? (
+                                <Loader2 size={13} className="animate-spin" />
+                              ) : isCompleted ? (
+                                <Check size={14} strokeWidth={2.6} />
+                              ) : (
+                                <div className="h-2 w-2 rounded-full bg-[var(--muted-foreground)]/40 group-hover:bg-[var(--foreground)] transition-colors" />
+                              )}
+                            </button>
+                            <div
+                              className={`min-w-0 flex-1 pt-0.5 select-none ${stepEditable ? "cursor-pointer" : ""}`}
+                              onClick={askConfirm}
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`text-xs sm:text-sm font-semibold tracking-tight transition-colors ${
+                                    isCompleted
+                                      ? "text-[var(--foreground)]"
+                                      : "text-[var(--muted-foreground)] group-hover:text-[var(--foreground)]"
+                                  }`}
+                                >
+                                  {step.title}
+                                </span>
+                                {isCompleted && (
+                                  <span className="rounded-[4px] px-1.5 py-0.5 text-[9px] font-mono font-medium border border-[var(--border)] bg-[var(--accent)] text-[var(--foreground)]">
+                                    Done
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[var(--muted-foreground)] mt-0.5 leading-relaxed">
+                                {step.description}
+                              </p>
+                              {isCompleted && (formattedDate || updatedByLabel) && (
+                                <p className="font-mono text-[10px] text-[var(--muted-foreground)] mt-1 font-medium">
+                                  {formattedDate}
+                                  {updatedByLabel ? `${formattedDate ? " • " : ""}${updatedByLabel}` : ""}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "employees" && !showEmployeeStatus && (
             <div className="space-y-4">
               {/* Team Members & Cards Allocation Notice */}
               <div className="rounded-[5px] border border-[var(--border)] bg-[var(--accent)]/30 p-3.5 text-xs">
@@ -1370,6 +1603,21 @@ Eagerly waiting for your response.`;
                                 ? "N/A"
                                 : validity.label}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => setStatusEmployeeId(emp.id)}
+                              className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors cursor-pointer"
+                              title="Open this team member's card status"
+                            >
+                              <span>Card status</span>
+                              {emp.plan !== "free" && (
+                                <span className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                                  {employeeStepsFor(emp).filter((st) => employeeStepDone(emp, st)).length}/
+                                  {employeeStepsFor(emp).length}
+                                </span>
+                              )}
+                              <ChevronRight size={12} className="text-[var(--muted-foreground)]" />
+                            </button>
                           </div>
                         </div>
                       );
@@ -1521,9 +1769,21 @@ Eagerly waiting for your response.`;
                 {confirmStepModal.targetCompleted ? "Confirm Milestone" : "Revert Milestone"}
               </h4>
               <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
-                {confirmStepModal.targetCompleted
-                  ? `Are you sure you want to mark "${confirmStepModal.title}" as completed? This will stamp the milestone with the current date & time and automatically synchronize physical card fulfillment.`
-                  : `Are you sure you want to revert "${confirmStepModal.title}" to incomplete?`}
+                {confirmStepModal.employeeId
+                  ? confirmStepModal.targetCompleted
+                    ? `Mark "${confirmStepModal.title}" as completed for this team member? It will be stamped with the current date & time.`
+                    : `Revert "${confirmStepModal.title}" to incomplete for this team member?`
+                  : confirmStepModal.targetCompleted
+                  ? `Are you sure you want to mark "${confirmStepModal.title}" as completed? This will stamp the milestone with the current date & time and automatically synchronize physical card fulfillment.${
+                      (current.employees || []).some((e) => e.boughtWithPrimary)
+                        ? " Team cards bought together with this card are marked too."
+                        : ""
+                    }`
+                  : `Are you sure you want to revert "${confirmStepModal.title}" to incomplete?${
+                      (current.employees || []).some((e) => e.boughtWithPrimary)
+                        ? " Team cards bought together with this card are reverted too."
+                        : ""
+                    }`}
               </p>
             </div>
 
@@ -1541,12 +1801,20 @@ Eagerly waiting for your response.`;
                 type="button"
                 variant="primary"
                 size="sm"
-                isLoading={togglingMilestoneKey === confirmStepModal.stepKey}
+                isLoading={
+                  togglingMilestoneKey ===
+                  (confirmStepModal.employeeId
+                    ? `${confirmStepModal.employeeId}:${confirmStepModal.stepKey}`
+                    : confirmStepModal.stepKey)
+                }
                 onClick={async () => {
-                  const targetKey = confirmStepModal.stepKey;
-                  const targetCompleted = confirmStepModal.targetCompleted;
+                  const { stepKey: targetKey, targetCompleted, employeeId } = confirmStepModal;
                   setConfirmStepModal(null);
-                  await handleToggleMilestoneStep(targetKey, targetCompleted);
+                  if (employeeId) {
+                    await handleToggleEmployeeStep(employeeId, targetKey, targetCompleted);
+                  } else {
+                    await handleToggleMilestoneStep(targetKey, targetCompleted);
+                  }
                 }}
               >
                 {confirmStepModal.targetCompleted ? "Yes, Mark Completed" : "Yes, Revert"}

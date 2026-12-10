@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { fetchEarningsFor } from "@/lib/referrals/earnings";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 import { getDaysRemaining } from "@/admin/shared/lib/formatters";
 
@@ -29,7 +30,12 @@ export async function GET(
     }
 
     // 2. Fetch coupons, referrals, and withdrawals in parallel
-    const [{ data: coupons }, { data: referrals, error: refErr }, { data: withdrawals, error: withErr }] =
+    const [
+      { data: coupons },
+      { data: referrals, error: refErr },
+      { data: withdrawals, error: withErr },
+      earnings,
+    ] =
       await Promise.all([
         supabase
           .from("campaign_coupons")
@@ -46,6 +52,7 @@ export async function GET(
           .select("id, amount, payout_method, account_details, status, notes, created_at, transferred_at")
           .eq("campaign_manager_id", managerId)
           .order("created_at", { ascending: false }),
+        fetchEarningsFor(supabase, managerId),
       ]);
 
     const couponList = coupons || [];
@@ -75,6 +82,11 @@ export async function GET(
     let totalPending = 0;
     let totalConvertedSum = 0;
 
+    const earningsByReferral = new Map<string, number>();
+    (earnings || []).forEach((e) => {
+      earningsByReferral.set(e.referral_id, (earningsByReferral.get(e.referral_id) || 0) + e.amount);
+    });
+
     const enrichedReferrals = refList.map((r) => {
       const p = profileMap.get(r.referred_user_id) || {};
       const plan = p.subscription_plan || "free";
@@ -98,7 +110,10 @@ export async function GET(
       }
 
       const pending = Number(r.amount_pending) || 0;
-      const converted = Number(r.amount_converted) || 0;
+      // This partner's share of the referral (the rest went to people above them).
+      const converted = earnings
+        ? earningsByReferral.get(r.id) || 0
+        : Number(r.amount_converted) || 0;
       totalPending += pending;
       totalConvertedSum += converted;
 
@@ -132,6 +147,11 @@ export async function GET(
       }
     });
 
+    // With split earnings, this partner's total is their share across the whole chain
+    // (their own referrals plus their network). Before the migration runs, keep the old sum.
+    if (earnings) {
+      totalConvertedSum = earnings.reduce((sum, e) => sum + e.amount, 0);
+    }
     const amountConvertedAvailable = Math.max(0, totalConvertedSum - totalTransferred);
 
     return NextResponse.json({

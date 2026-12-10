@@ -827,9 +827,129 @@ export async function syncMilestoneChange(
     );
   }
 
+  // Team cards bought together with the primary card (within 1 hour) follow its status.
+  tasks.push(
+    mirrorMilestoneToBundledEmployees(admin, {
+      profileId: params.profileId,
+      stepKey: params.stepKey,
+      completed: params.completed,
+      actor,
+      nowIso,
+    })
+  );
+
   await Promise.all(tasks);
 
   return { ok: true, cardProcess: updatedProcess };
+}
+
+/** Team members whose card was bought within 1 hour of the company's primary card. */
+export async function fetchBundledEmployeeIds(admin: SupabaseClient, profileId: string): Promise<Set<string>> {
+  const { data, error } = await admin.rpc("bundled_team_employee_ids", { p_profile_id: profileId });
+  if (error || !Array.isArray(data)) return new Set();
+  return new Set(
+    (data as unknown[])
+      .map((row) => (typeof row === "string" ? row : (row as Record<string, string>)?.bundled_team_employee_ids))
+      .filter((id): id is string => typeof id === "string")
+  );
+}
+
+async function mirrorMilestoneToBundledEmployees(
+  admin: SupabaseClient,
+  params: {
+    profileId: string;
+    stepKey: CardProcessStepKey;
+    completed: boolean;
+    actor: ActorInfo;
+    nowIso: string;
+  }
+): Promise<void> {
+  try {
+    const bundled = await fetchBundledEmployeeIds(admin, params.profileId);
+    if (bundled.size === 0) return;
+    const { data: rows } = await admin
+      .from("employees")
+      .select("id, card_process")
+      .eq("owner_id", params.profileId)
+      .in("id", Array.from(bundled));
+    await Promise.all(
+      (rows || []).map((row: any) => {
+        const existing =
+          row.card_process && typeof row.card_process === "object" ? (row.card_process as CardProcessMap) : {};
+        const next = applyMilestoneWithAttribution(existing, params.stepKey, params.completed, params.actor, params.nowIso);
+        return admin.from("employees").update({ card_process: next }).eq("id", row.id);
+      })
+    );
+  } catch (err) {
+    // Missing column / function before the migration runs: the primary card is already saved.
+    console.warn("[Fulfillment] Could not mirror milestone to team cards:", err);
+  }
+}
+
+/** Marks one card status step for a single team member. */
+export async function syncEmployeeMilestoneChange(
+  admin: SupabaseClient,
+  params: {
+    profileId: string;
+    employeeId: string;
+    stepKey: CardProcessStepKey;
+    completed: boolean;
+    actor: ActorInfo;
+    date?: string;
+  }
+): Promise<
+  | { ok: true; cardProcess: CardProcessMap }
+  | { ok: false; status: number; error: string }
+> {
+  if (!canRoleToggleMilestone(params.actor.role, params.stepKey)) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Role '${params.actor.role}' is not permitted to update '${params.stepKey}'.`,
+    };
+  }
+
+  const [{ data: employee, error: empErr }, actorName] = await Promise.all([
+    admin
+      .from("employees")
+      .select("id, owner_id, card_process")
+      .eq("id", params.employeeId)
+      .eq("owner_id", params.profileId)
+      .maybeSingle(),
+    params.actor.name
+      ? Promise.resolve(params.actor.name)
+      : resolveActorName(admin, params.actor.id, params.actor.role),
+  ]);
+
+  if (empErr) {
+    return { ok: false, status: 500, error: "Team member status is not available yet. Run the latest database migration." };
+  }
+  if (!employee) {
+    return { ok: false, status: 404, error: "Team member not found for this company." };
+  }
+
+  const nowIso = params.completed ? params.date || new Date().toISOString() : new Date().toISOString();
+  const existing =
+    employee.card_process && typeof employee.card_process === "object"
+      ? (employee.card_process as CardProcessMap)
+      : {};
+  const updated = applyMilestoneWithAttribution(
+    existing,
+    params.stepKey,
+    params.completed,
+    { id: params.actor.id, role: params.actor.role, name: actorName },
+    nowIso
+  );
+
+  const { error: updErr } = await admin
+    .from("employees")
+    .update({ card_process: updated })
+    .eq("id", params.employeeId);
+  if (updErr) {
+    return { ok: false, status: 500, error: updErr.message || "Failed to save team member status." };
+  }
+
+  return { ok: true, cardProcess: updated };
 }
 
 /**

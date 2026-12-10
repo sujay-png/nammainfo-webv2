@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sumEarningsByBeneficiary } from "@/lib/referrals/earnings";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
 
@@ -53,6 +54,8 @@ export async function GET(request: Request) {
     }
 
     const managerList = managers || [];
+    // Each partner's share of split referral earnings (null before the migration runs).
+    const earningTotals = await sumEarningsByBeneficiary(supabase, managerList.map((m) => m.id));
 
     const couponMap = new Map<string, string[]>();
     (coupons || []).forEach((c: any) => {
@@ -96,6 +99,7 @@ export async function GET(request: Request) {
         pending += Number(r.amount_pending) || 0;
         convertedTotal += Number(r.amount_converted) || 0;
       });
+      if (earningTotals) convertedTotal = earningTotals.get(m.id) || 0;
 
       let transferred = 0;
       managerWithdrawals.forEach((w) => {

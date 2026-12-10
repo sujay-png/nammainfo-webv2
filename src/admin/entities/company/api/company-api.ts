@@ -246,6 +246,28 @@ export async function updateCompanyCardProcessStep(
   return res.json();
 }
 
+export async function updateEmployeeCardProcessStep(
+  companyId: string,
+  employeeId: string,
+  stepKey: string,
+  completed: boolean,
+  date?: string
+): Promise<{ success: boolean; cardProcess: any }> {
+  const res = await fetch(`/api/admin/companies/${companyId}/employees/${employeeId}/card-process`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stepKey, completed, date }),
+  });
+
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    throw new Error(errorData.error || "Failed to update team member status");
+  }
+
+  invalidateCompanyDetailsCache(companyId);
+  return res.json();
+}
+
 export async function updateCompanyFollowUp(
   companyId: string,
   updates: {

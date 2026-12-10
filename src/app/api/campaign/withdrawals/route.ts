@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sumEarningsByBeneficiary } from "@/lib/referrals/earnings";
 import { requirePartnerAuth } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
 import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
@@ -77,8 +78,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // Fetch referrals and existing withdrawals in parallel
-    const [{ data: referrals }, { data: withdrawals }] = await Promise.all([
+    // Fetch referrals, split earnings and existing withdrawals in parallel
+    const [{ data: referrals }, { data: withdrawals }, earningTotals] = await Promise.all([
       admin
         .from("referrals")
         .select("amount_converted")
@@ -87,12 +88,13 @@ export async function POST(req: Request) {
         .from("campaign_withdrawals")
         .select("amount, status")
         .eq("campaign_manager_id", userId),
+      sumEarningsByBeneficiary(admin, [userId]),
     ]);
 
-    const totalConverted = (referrals || []).reduce(
-      (sum, r) => sum + (Number(r.amount_converted) || 0),
-      0
-    );
+    // Earnings are split down the referral chain; before that migration runs, fall back to own referrals.
+    const totalConverted = earningTotals
+      ? earningTotals.get(userId) || 0
+      : (referrals || []).reduce((sum, r) => sum + (Number(r.amount_converted) || 0), 0);
 
     let totalTransferredOrPending = 0;
     (withdrawals || []).forEach((w) => {

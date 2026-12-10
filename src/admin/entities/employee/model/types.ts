@@ -17,4 +17,8 @@ export interface AdminEmployee {
   subscriptionExpiresAt: string | null;
   status: EmployeeIdStatus;
   createdAt: string;
+  /** Card status steps for this team member (same keys as the company's cardProcess). */
+  cardProcess?: Record<string, any>;
+  /** Card bought within 1 hour of the primary card: its status follows the primary card. */
+  boughtWithPrimary?: boolean;
 }

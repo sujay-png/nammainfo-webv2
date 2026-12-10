@@ -280,8 +280,9 @@ export async function POST(request: Request) {
           ? "Custom Artwork"
           : "Team Design Request"
       }.`,
-      entityType: "profile",
-      entityId: user.id,
+      // For employee cards, point at the team member so admins land on their status.
+      entityType: targetType === "employee" ? "employee" : "profile",
+      entityId: targetType === "employee" ? targetId : user.id,
       profileId: user.id,
     });
 

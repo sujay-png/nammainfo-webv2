@@ -83,6 +83,10 @@ export interface ReferralUser {
   renewalAmount: number;
   cardProcess: Record<string, { completed?: boolean; updated_at?: string | null }>;
   teamCount: number;
+  /** People this referral has referred (names are not shared, only the count). */
+  referCount?: number;
+  /** Everything you earned through this person: their own purchase plus their network. */
+  earnedThrough?: number;
   teamMembers: Array<{
     id: string;
     name: string;
@@ -108,6 +112,10 @@ export interface PartnerKpis {
   amountTransferred: number;
   withdrawableBalance: number;
   pendingWithdrawalTotal: number;
+  /** Part of revenueThroughReferrals that came from people your referrals referred. */
+  networkEarnings?: number;
+  /** Your share (%) when someone you referred buys or renews: 100, or 50 when someone above you earns too. */
+  directSharePercent?: number;
 }
 
 export interface WithdrawalItem {
@@ -128,6 +136,8 @@ export interface PartnerNotification {
   date: string;
   targetUser?: ReferralUser;
 }
+
+const PARTNER_NAME_STORAGE_KEY = "nammainfo:partner-name";
 
 const LIFECYCLE_MILESTONES = [
   { key: "greetings_sent", title: "Greetings message sent", description: "Welcome greeting sent to customer", partnerEditable: true },
@@ -189,6 +199,15 @@ export function PartnerDashboardView() {
     pendingWithdrawalTotal: 0,
   });
   const [partnerProfile, setPartnerProfile] = useState<any>(null);
+  // Name remembered from the last visit, so the greeting never flashes "Partner" while data loads.
+  const [cachedPartnerName, setCachedPartnerName] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setCachedPartnerName(window.localStorage.getItem(PARTNER_NAME_STORAGE_KEY));
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
 
   // Active coupons by tier (₹200, ₹300, ₹500)
   const [couponsByTier, setCouponsByTier] = useState<Record<CouponDiscountTier, string | null>>({
@@ -299,6 +318,11 @@ export function PartnerDashboardView() {
 
   const handleSignOut = async () => {
     const supabase = createClient();
+    try {
+      window.localStorage.removeItem(PARTNER_NAME_STORAGE_KEY);
+    } catch {
+      /* storage unavailable */
+    }
     await supabase.auth.signOut();
     router.push("/partner/login");
   };
@@ -474,7 +498,7 @@ export function PartnerDashboardView() {
           list.push({
             id: `exp-${r.id}`,
             title: `${r.userPlan === "pro" ? "Pro Plan Renewal" : "Trial Expiring"} (${dayText})`,
-            message: `${r.businessName}'s subscription expires ${dayText.toLowerCase()}.${r.userPlan === "pro" ? " Renewal commission: ₹500." : ""}`,
+            message: `${r.businessName}'s subscription expires ${dayText.toLowerCase()}.${r.userPlan === "pro" ? ` Renewal commission: ₹${Math.round((500 * (kpis.directSharePercent ?? 100)) / 100)}.` : ""}`,
             type: "renewal",
             date: r.membershipExpiresAt,
             targetUser: r,
@@ -502,7 +526,7 @@ export function PartnerDashboardView() {
 
     // Sort newest / most urgent first
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [referrals, withdrawals]);
+  }, [referrals, withdrawals, kpis.directSharePercent]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((n) => !readNotificationIds.has(n.id)).length;
@@ -748,8 +772,18 @@ export function PartnerDashboardView() {
     partnerProfile?.business_name ||
     partnerProfile?.owner_name ||
     "Partner Account";
-  const partnerFirstName = partnerProfile ? partnerDisplayName.split(" ")[0] : "Partner";
-  const partnerInitials = getInitials(partnerDisplayName);
+  const knownPartnerName: string | null = partnerProfile ? partnerDisplayName : cachedPartnerName;
+  const partnerFirstName: string | null = knownPartnerName ? knownPartnerName.split(" ")[0] : null;
+  const partnerInitials = knownPartnerName ? getInitials(knownPartnerName) : "";
+
+  useEffect(() => {
+    if (!partnerProfile) return;
+    try {
+      window.localStorage.setItem(PARTNER_NAME_STORAGE_KEY, partnerDisplayName);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [partnerProfile, partnerDisplayName]);
   const activeCouponCount = Object.values(couponsByTier).filter(Boolean).length;
   const proCount = referrals.filter((r) => r.userPlan === "pro").length;
   const planCounts = {
@@ -855,7 +889,7 @@ export function PartnerDashboardView() {
                 className={`font-mono text-[10px] font-bold ${
                   activeTab === "withdrawals"
                     ? "text-[var(--background)] opacity-90"
-                    : "text-emerald-600 dark:text-emerald-400"
+                    : "text-[var(--muted-foreground)]"
                 }`}
               >
                 ₹{kpis.withdrawableBalance.toLocaleString("en-IN")}
@@ -903,7 +937,18 @@ export function PartnerDashboardView() {
             </span>
             <h2 className="font-headline text-[22px] leading-tight md:text-lg font-bold tracking-tight text-[var(--foreground)] truncate">
               <span className="md:hidden">
-                {activeTab === "referrals" && `Hi, ${partnerFirstName}`}
+                {activeTab === "referrals" &&
+                  (partnerFirstName ? (
+                    `Hi, ${partnerFirstName}`
+                  ) : (
+                    <>
+                      Hi,{" "}
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-[18px] w-20 translate-y-[2px] animate-pulse rounded-[4px] bg-[var(--accent)]"
+                      />
+                    </>
+                  ))}
                 {activeTab === "coupon" && "Code & Link"}
                 {activeTab === "withdrawals" && "Payouts"}
               </span>
@@ -922,12 +967,12 @@ export function PartnerDashboardView() {
             {/* Top Right Wallet Chip with Withdraw Button (desktop; mobile uses the hero card) */}
             <div className="hidden md:flex items-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 shadow-xs">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Banknote size={15} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <div className="flex items-center gap-1 font-mono text-xs">
-                  <span className="text-[10px] uppercase text-[var(--muted-foreground)] font-semibold hidden sm:inline">
+                <Banknote size={15} className="shrink-0 text-[var(--muted-foreground)]" />
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold hidden sm:inline">
                     Withdrawable:
                   </span>
-                  <span className="font-bold text-[var(--foreground)]">
+                  <span className="font-headline text-[13px] font-bold tracking-tight text-[var(--foreground)]">
                     ₹{kpis.withdrawableBalance.toLocaleString("en-IN")}
                   </span>
                 </div>
@@ -1284,8 +1329,8 @@ export function PartnerDashboardView() {
               </button>
 
               {/* KPIs Grid */}
-              <div className="hidden md:grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs flex flex-col justify-between min-h-[105px]">
+              <div className="hidden md:grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 flex flex-col justify-between min-h-[118px]">
                   <div>
                     <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
                       Total Referred Users
@@ -1302,7 +1347,7 @@ export function PartnerDashboardView() {
                   </p>
                 </div>
 
-                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs flex flex-col justify-between min-h-[105px]">
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 flex flex-col justify-between min-h-[118px]">
                   <div>
                     <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
                       Upcoming Renewals
@@ -1314,7 +1359,7 @@ export function PartnerDashboardView() {
                       <span className="text-[11px] text-[var(--muted-foreground)]">renewals</span>
                     </div>
                   </div>
-                  <div className="mt-2 flex items-center justify-between text-[11px] font-mono">
+                  <div className="mt-2 flex items-center justify-between text-[11px]">
                     {kpis.nextUpcomingRenewal ? (
                       <span className="text-[10px] text-[var(--muted-foreground)] truncate max-w-[55%]">
                         Next: {kpis.nextUpcomingRenewal.businessName} ({kpis.nextUpcomingRenewal.daysRemaining}d)
@@ -1322,35 +1367,37 @@ export function PartnerDashboardView() {
                     ) : (
                       <span className="text-[10px] text-[var(--muted-foreground)]">Annual cycle</span>
                     )}
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400 ml-auto">
-                      ₹{kpis.upcomingRenewalsCount * 500} reward
+                    <span className="font-medium text-[var(--foreground)] ml-auto">
+                      ₹{Math.round((kpis.upcomingRenewalsCount * 500 * (kpis.directSharePercent ?? 100)) / 100)} reward
                     </span>
                   </div>
                 </div>
 
-                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs flex flex-col justify-between min-h-[105px]">
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 flex flex-col justify-between min-h-[118px]">
                   <div>
                     <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
                       Referral Revenue
                     </span>
                     <div className="mt-2 flex items-baseline gap-2">
-                      <span className="font-headline text-2xl font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                      <span className="font-headline text-2xl font-bold tracking-tight text-[var(--foreground)]">
                         ₹{kpis.revenueThroughReferrals.toLocaleString("en-IN")}
                       </span>
                     </div>
                   </div>
                   <p className="mt-2 text-[10px] text-[var(--muted-foreground)]">
-                    Total earned from upgrades & renewals
+                    {kpis.networkEarnings
+                      ? `Includes ₹${kpis.networkEarnings.toLocaleString("en-IN")} from people your referrals referred`
+                      : "Total earned from upgrades & renewals"}
                   </p>
                 </div>
 
-                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs flex flex-col justify-between min-h-[105px]">
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 flex flex-col justify-between min-h-[118px]">
                   <div>
                     <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
                       Potential Pending
                     </span>
                     <div className="mt-2 flex items-baseline gap-2">
-                      <span className="font-headline text-2xl font-bold text-amber-600 dark:text-amber-400 font-mono">
+                      <span className="font-headline text-2xl font-bold tracking-tight text-[var(--foreground)]">
                         ₹{kpis.amountPending.toLocaleString("en-IN")}
                       </span>
                     </div>
@@ -1362,10 +1409,18 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Commission Rule Alert Banner */}
-              <div className="hidden md:flex items-center gap-3 rounded-[5px] border border-[var(--border)] bg-[var(--accent)]/50 p-3 text-xs text-[var(--muted-foreground)]">
+              <div className="hidden md:flex items-center gap-3 rounded-[5px] border border-[var(--border)] bg-[var(--card)] px-4 py-3.5 text-xs text-[var(--muted-foreground)]">
                 <Info size={15} className="text-[var(--foreground)] shrink-0" />
                 <div className="leading-relaxed">
-                  <strong className="text-[var(--foreground)]">Partner Commission Split:</strong> When your referral upgrades to Pro using your coupon code, they get ₹500 off and you earn ₹500. If they upgrade directly through your profile link without a coupon, you earn the full <span className="font-semibold text-[var(--foreground)]">₹1,000</span>! Annual renewals reward you <span className="font-semibold text-[var(--foreground)]">₹500</span> per customer.
+                  <strong className="text-[var(--foreground)]">Partner Commission Split:</strong> Each Pro upgrade earns a <span className="font-semibold text-[var(--foreground)]">₹1,000</span> reward, minus any coupon discount your customer uses (₹500 off leaves ₹500). Annual renewals earn <span className="font-semibold text-[var(--foreground)]">₹500</span>.{" "}
+                  {(kpis.directSharePercent ?? 100) < 100 ? (
+                    <>
+                      You keep <span className="font-semibold text-[var(--foreground)]">{kpis.directSharePercent}%</span> of your own customers&apos; rewards; the rest goes to the people above you.
+                    </>
+                  ) : (
+                    <>You keep the full reward for your own customers.</>
+                  )}{" "}
+                  When people you referred bring in customers, you earn a share of those too.
                 </div>
               </div>
 
@@ -1424,7 +1479,7 @@ export function PartnerDashboardView() {
                     <button
                       key={tab}
                       onClick={() => setStatusFilter(tab)}
-                      className={`rounded-[5px] px-3 py-1.5 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                      className={`rounded-[5px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                         statusFilter === tab
                           ? "bg-[var(--foreground)] text-[var(--background)] shadow-xs"
                           : "border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
@@ -1491,6 +1546,9 @@ export function PartnerDashboardView() {
                             {r.ownerName}
                             {r.phone ? ` · ${r.phone}` : ""}
                           </span>
+                          <span className="mt-0.5 block truncate text-[11px] text-[var(--muted-foreground)]">
+                            Referred {r.referCount ?? 0} · ₹{(r.earnedThrough ?? 0).toLocaleString("en-IN")} earned through them
+                          </span>
                           <span className="mt-1.5 flex items-center gap-2">
                             <span className="h-1 flex-1 overflow-hidden rounded-[2px] bg-[var(--accent)]">
                               <span className="block h-full rounded-[2px] bg-[var(--foreground)]" style={{ width: `${progress.pct}%` }} />
@@ -1527,23 +1585,24 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Referrals Customers Table (Desktop md+) */}
-              <div className="hidden md:block rounded-[5px] border border-[var(--border)] bg-[var(--card)] overflow-hidden shadow-xs">
+              <div className="hidden md:block rounded-[5px] border border-[var(--border)] bg-[var(--card)] overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[var(--border)] bg-[var(--accent)]/40 text-[10px] font-mono uppercase tracking-wider text-[var(--muted-foreground)]">
-                        <th className="py-3 px-4 font-semibold">Customer / Company</th>
-                        <th className="py-3 px-4 font-semibold">Account Status</th>
-                        <th className="py-3 px-4 font-semibold">Referral Source</th>
-                        <th className="py-3 px-4 font-semibold">Milestone Process</th>
-                        <th className="py-3 px-4 font-semibold">Partner Reward</th>
-                        <th className="py-3 px-4 text-right font-semibold">Action</th>
+                      <tr className="border-b border-[var(--border)] text-[11px] text-[var(--muted-foreground)]">
+                        <th className="py-3.5 px-5 font-medium">Customer / Company</th>
+                        <th className="py-3.5 px-5 font-medium">Account Status</th>
+                        <th className="py-3.5 px-5 font-medium">Referral Source</th>
+                        <th className="py-3.5 px-5 font-medium">Their Referrals</th>
+                        <th className="py-3.5 px-5 font-medium">Milestone Process</th>
+                        <th className="py-3.5 px-5 font-medium">Partner Reward</th>
+                        <th className="py-3.5 px-5 text-right font-medium">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border)]">
                       {filteredReferrals.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-xs text-[var(--muted-foreground)]">
+                          <td colSpan={7} className="py-8 text-center text-xs text-[var(--muted-foreground)]">
                             No referrals found matching the selected filter.
                           </td>
                         </tr>
@@ -1553,8 +1612,8 @@ export function PartnerDashboardView() {
                           const hasCoupon = Boolean(r.couponCode);
 
                           return (
-                            <tr key={r.id} className="hover:bg-[var(--accent)]/20 transition-colors">
-                              <td className="py-3.5 px-4">
+                            <tr key={r.id} className="hover:bg-[var(--accent)]/30 transition-colors">
+                              <td className="py-4 px-5">
                                 <div className="font-semibold text-[var(--foreground)]">
                                   {r.businessName}
                                 </div>
@@ -1563,35 +1622,40 @@ export function PartnerDashboardView() {
                                 </div>
                               </td>
 
-                              <td className="py-3.5 px-4">
+                              <td className="py-4 px-5">
                                 <span
-                                  className={`inline-block rounded-[4px] px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+                                  className={`inline-flex h-5 items-center rounded-[4px] border px-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
                                     r.userPlan === "pro"
-                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                                      : r.userPlan === "trial"
-                                      ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
-                                      : r.userPlan === "expired"
-                                      ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-                                      : "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border-zinc-500/20"
+                                      ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                                      : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]"
                                   }`}
                                 >
-                                  {r.userPlan === "trial" ? "Free Trial" : r.userPlan.toUpperCase()}
+                                  {r.userPlan === "trial" ? "Trial" : r.userPlan}
                                 </span>
                               </td>
 
-                              <td className="py-3.5 px-4">
+                              <td className="py-4 px-5">
                                 {hasCoupon ? (
                                   <span className="font-mono text-[11px] font-semibold text-[var(--foreground)]">
                                     {r.couponCode}
                                   </span>
                                 ) : (
-                                  <span className="font-mono text-[10px] text-[var(--muted-foreground)]">
-                                    Card Link
+                                  <span className="text-[11px] text-[var(--muted-foreground)]">
+                                    Card link
                                   </span>
                                 )}
                               </td>
 
-                              <td className="py-3.5 px-4">
+                              <td className="py-4 px-5">
+                                <div className="text-[11px] font-semibold text-[var(--foreground)]">
+                                  {r.referCount ?? 0} referred
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+                                  ₹{(r.earnedThrough ?? 0).toLocaleString("en-IN")} earned through them
+                                </div>
+                              </td>
+
+                              <td className="py-4 px-5">
                                 <div className="text-[11px] text-[var(--foreground)] font-medium">
                                   {r.cardProcess?.pro_active?.completed
                                     ? "Pro Active"
@@ -1609,26 +1673,26 @@ export function PartnerDashboardView() {
                                 </div>
                               </td>
 
-                              <td className="py-3.5 px-4">
+                              <td className="py-4 px-5">
                                 {isConverted ? (
                                   <div>
-                                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                      Claimed: ₹{r.amountConverted}
+                                    <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                      +₹{r.amountConverted.toLocaleString("en-IN")}
                                     </span>
                                     {r.renewalCount > 0 && (
-                                      <div className="text-[10px] font-mono text-[var(--muted-foreground)]">
+                                      <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
                                         ({r.renewalCount} renewal{r.renewalCount > 1 ? "s" : ""})
                                       </div>
                                     )}
                                   </div>
                                 ) : (
-                                  <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
-                                    Pending: ₹{r.amountPending}
+                                  <span className="font-mono text-xs text-[var(--muted-foreground)]">
+                                    {r.amountPending > 0 ? `₹${r.amountPending.toLocaleString("en-IN")}` : "—"}
                                   </span>
                                 )}
                               </td>
 
-                              <td className="py-3.5 px-4 text-right">
+                              <td className="py-4 px-5 text-right">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -2112,13 +2176,13 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Payout Balances Overview */}
-              <div className="hidden md:grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="hidden md:grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-5 shadow-xs">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] font-semibold block">
                     Available Withdrawable
                   </span>
                   <div className="mt-2 flex items-baseline gap-2">
-                    <span className="font-headline text-3xl font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                    <span className="font-headline text-3xl font-bold tracking-tight text-[var(--foreground)]">
                       ₹{kpis.withdrawableBalance.toLocaleString("en-IN")}
                     </span>
                   </div>
@@ -2137,7 +2201,7 @@ export function PartnerDashboardView() {
                     Transferred to Date
                   </span>
                   <div className="mt-2 flex items-baseline gap-2">
-                    <span className="font-headline text-3xl font-bold text-[var(--foreground)] font-mono">
+                    <span className="font-headline text-3xl font-bold tracking-tight text-[var(--foreground)]">
                       ₹{kpis.amountTransferred.toLocaleString("en-IN")}
                     </span>
                   </div>
@@ -2151,7 +2215,7 @@ export function PartnerDashboardView() {
                     Pending Disbursal
                   </span>
                   <div className="mt-2 flex items-baseline gap-2">
-                    <span className="font-headline text-3xl font-bold text-amber-600 dark:text-amber-400 font-mono">
+                    <span className="font-headline text-3xl font-bold tracking-tight text-[var(--foreground)]">
                       ₹{kpis.pendingWithdrawalTotal.toLocaleString("en-IN")}
                     </span>
                   </div>
@@ -2162,7 +2226,7 @@ export function PartnerDashboardView() {
               </div>
 
               {/* Withdrawals Transaction History */}
-              <div className="hidden md:block rounded-[5px] border border-[var(--border)] bg-[var(--card)] overflow-hidden shadow-xs">
+              <div className="hidden md:block rounded-[5px] border border-[var(--border)] bg-[var(--card)] overflow-hidden">
                 <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
                   <h3 className="font-headline text-xs font-bold uppercase tracking-wider text-[var(--foreground)]">
                     Payout Requests History
@@ -2179,12 +2243,12 @@ export function PartnerDashboardView() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[var(--border)] bg-[var(--accent)]/40 text-[10px] font-mono uppercase tracking-wider text-[var(--muted-foreground)]">
-                        <th className="py-3 px-4 font-semibold">Date</th>
-                        <th className="py-3 px-4 font-semibold">Amount</th>
-                        <th className="py-3 px-4 font-semibold">Payout Method</th>
-                        <th className="py-3 px-4 font-semibold">Account Details</th>
-                        <th className="py-3 px-4 font-semibold">Status</th>
+                      <tr className="border-b border-[var(--border)] text-[11px] text-[var(--muted-foreground)]">
+                        <th className="py-3.5 px-4 font-medium">Date</th>
+                        <th className="py-3.5 px-4 font-medium">Amount</th>
+                        <th className="py-3.5 px-4 font-medium">Payout Method</th>
+                        <th className="py-3.5 px-4 font-medium">Account Details</th>
+                        <th className="py-3.5 px-4 font-medium">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border)]">
@@ -2217,12 +2281,12 @@ export function PartnerDashboardView() {
                             </td>
                             <td className="py-3.5 px-4">
                               <span
-                                className={`rounded-[4px] px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+                                className={`inline-flex h-5 items-center rounded-[4px] border px-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] ${
                                   w.status === "transferred"
-                                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                                    ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
                                     : w.status === "rejected"
-                                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-                                    : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                                    ? "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] line-through"
+                                    : "border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"
                                 }`}
                               >
                                 {w.status.toUpperCase()}

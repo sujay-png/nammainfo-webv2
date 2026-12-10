@@ -114,6 +114,10 @@ export const AdminDashboardView: React.FC = () => {
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [detailInitialTab, setDetailInitialTab] = useState<DetailTab | undefined>(undefined);
+  // Team member whose card status opens first (from a "card details submitted" item),
+  // and the label of the button that takes the admin back where they came from.
+  const [detailInitialEmployeeId, setDetailInitialEmployeeId] = useState<string | undefined>(undefined);
+  const [detailBackLabel, setDetailBackLabel] = useState<string | undefined>(undefined);
   // Company details opened from the notifications list: reopen that list when they close.
   const [returnToNotifications, setReturnToNotifications] = useState<NotificationSource | null>(null);
   const [reopenNotifications, setReopenNotifications] = useState<{ source: NotificationSource; nonce: number } | null>(null);
@@ -370,7 +374,11 @@ export const AdminDashboardView: React.FC = () => {
   );
 
   // Open detail modal and mark company as viewed (removes highlight like an unread mail)
-  const handleSelectCompany = (company: Company, initialTab?: DetailTab) => {
+  const handleSelectCompany = (
+    company: Company,
+    initialTab?: DetailTab,
+    focus?: { employeeId?: string; backLabel?: string }
+  ) => {
     if (!viewedCompanyIds.has(company.id)) {
       setViewedCompanyIds((prev) => {
         const next = new Set(prev);
@@ -384,6 +392,8 @@ export const AdminDashboardView: React.FC = () => {
       });
     }
     setDetailInitialTab(initialTab);
+    setDetailInitialEmployeeId(focus?.employeeId);
+    setDetailBackLabel(focus?.backLabel);
     setSelectedCompany(company);
     setIsDetailOpen(true);
   };
@@ -392,7 +402,7 @@ export const AdminDashboardView: React.FC = () => {
    * Take the admin to where a notification / action item is handled.
    * Returns true when it opened the company details (which sit on top of the current tab).
    */
-  const openNotificationTarget = (n: StaffNotificationItem | ActionItem): boolean => {
+  const openNotificationTarget = (n: StaffNotificationItem | ActionItem, backLabel?: string): boolean => {
     if (n.entity_type === "affiliate_request") {
       goToTab("affiliate_requests");
       return false;
@@ -404,7 +414,10 @@ export const AdminDashboardView: React.FC = () => {
     if (n.profile_id) {
       const match = companies.find((c) => c.id === n.profile_id);
       if (match) {
-        handleSelectCompany(match, detailTabFor(n.event_type));
+        handleSelectCompany(match, detailTabFor(n.event_type), {
+          employeeId: n.entity_type === "employee" && n.entity_id ? n.entity_id : undefined,
+          backLabel,
+        });
         return true;
       }
     }
@@ -415,14 +428,14 @@ export const AdminDashboardView: React.FC = () => {
   };
 
   const handleSelectNotification = (n: StaffNotificationItem, source: NotificationSource) => {
-    const openedDetails = openNotificationTarget(n);
+    const openedDetails = openNotificationTarget(n, "Back to notifications");
     setReturnToNotifications(openedDetails ? source : null);
   };
 
   const handleOpenActionItem = (item: ActionItem) => {
     if (!item.is_read) markActionItemRead(item.id);
     setReturnToNotifications(null);
-    openNotificationTarget(item);
+    openNotificationTarget(item, "Back to Action Required");
   };
 
   // Trigger delete modal
@@ -684,6 +697,8 @@ export const AdminDashboardView: React.FC = () => {
           setIsDetailOpen(false);
           setSelectedCompany(null);
           setDetailInitialTab(undefined);
+          setDetailInitialEmployeeId(undefined);
+          setDetailBackLabel(undefined);
           if (returnToNotifications) {
             setReopenNotifications({ source: returnToNotifications, nonce: Date.now() });
             setReturnToNotifications(null);
@@ -691,6 +706,8 @@ export const AdminDashboardView: React.FC = () => {
         }}
         company={selectedCompany}
         initialTab={detailInitialTab}
+        initialEmployeeId={detailInitialEmployeeId}
+        backLabel={detailBackLabel}
         onRefresh={() => loadData({ silent: true })}
         onUpdateCompany={handleUpdateCompanyLocally}
         userRole={userRole}
