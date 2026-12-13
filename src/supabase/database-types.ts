@@ -132,6 +132,8 @@ export interface Connection {
   id: string;
   user_id: string;
   connected_user_id: string;
+  /** A team member's card (migration 20261213); NULL = the business's main card. */
+  employee_id?: string | null;
   category?: string | null;
   created_at: string;
 }

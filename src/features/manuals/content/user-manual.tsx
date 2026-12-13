@@ -657,6 +657,11 @@ export default function UserManualContent() {
             When you&apos;re signed in and open someone else&apos;s Namma Info card, it&apos;s saved to <strong>Saved → Saved cards</strong>{" "}
             automatically, with an <strong>Undo</strong> button in case you didn&apos;t mean to. Tap a saved card any time to open it again.
           </p>
+          <p>
+            Tapping a <strong>team member&apos;s</strong> card saves that person&apos;s own card (their name, photo, designation and link),
+            not the company&apos;s main card. Tapping the company&apos;s card saves the company card. If you tap both, both are saved. Your
+            own business&apos;s cards, and your team&apos;s, aren&apos;t saved to your list.
+          </p>
         </Sub>
       </Section>
 

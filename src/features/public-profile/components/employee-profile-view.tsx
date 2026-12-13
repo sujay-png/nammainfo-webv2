@@ -119,18 +119,21 @@ export default function EmployeeProfileView({
         businessName={owner.business_name || owner.owner_name || "this business"}
         avatarUrl={employee.avatar_url}
       />
-      {/* Signed-in visitors get the business's card in their Saved cards. */}
+      {/* Signed-in visitors save THIS team member's card (not the owner's main card). */}
       <AutoSaveCard
         card={{
           id: owner.id,
-          owner_name: owner.owner_name,
-          business_name: owner.business_name,
-          job_title: owner.job_title,
-          logo_url: owner.logo_url,
-          avatar_url: owner.avatar_url,
+          employee_id: employee.id,
+          owner_name: employee.name,
+          job_title: employee.designation,
+          business_name: owner.business_name || owner.owner_name,
+          avatar_url: employee.avatar_url,
+          logo_url: employee.avatar_url ? null : owner.logo_url,
           username: owner.username,
           slug: owner.slug ?? null,
+          href: pagePath,
         }}
+        skipFor={[employee.user_id]}
       />
       {/* ===== Hero — Cover + Avatar (exact same layout as company profile) ===== */}
       <div className="relative">

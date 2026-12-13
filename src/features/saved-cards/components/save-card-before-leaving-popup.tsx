@@ -4,7 +4,7 @@ import { useScrollLock } from "@/lib/scroll-lock";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BookmarkPlus, X } from "lucide-react";
-import { queuePendingSave, type SavedCardSummary } from "@/features/saved-cards/services/saved-cards.service";
+import { queuePendingSave, savedKey, type SavedCardSummary } from "@/features/saved-cards/services/saved-cards.service";
 import { initials } from "@/lib/utils";
 
 /**
@@ -33,7 +33,7 @@ export default function SaveCardExitPrompt({
   const [open, setOpen] = useState(false);
   const armedRef = useRef(false);
   const shownRef = useRef(false);
-  const storageKey = `nammainfo:exitPrompt:${card.id}`;
+  const storageKey = `nammainfo:exitPrompt:${savedKey(card)}`; // per card (main card or team member)
 
   useEffect(() => {
     try {
@@ -88,10 +88,11 @@ export default function SaveCardExitPrompt({
     .join(" · ");
   const image = card.logo_url || card.avatar_url;
 
-  const query = new URLSearchParams({ save: card.id, name });
+  // "ownerId" or "ownerId:employeeId": saved after sign-up (see flushPendingSaves)
+  const query = new URLSearchParams({ save: savedKey(card), name });
 
   function go(mode: "signup" | "signin") {
-    queuePendingSave(card.id); // same-phone fallback
+    queuePendingSave(savedKey(card)); // same-phone fallback
     if (mode === "signin") query.set("mode", "signin");
     router.push(`/signup?${query.toString()}`);
   }

@@ -39,7 +39,8 @@ import LabelManager from "./label-manager";
 import { useNoteAutosave, type NoteSaveStatus } from "../hooks/use-note-autosave";
 import { createClient } from "@/supabase/client";
 import { useAccount } from "@/hooks/use-account";
-import { flushPendingSaves, readSavedCache, writeSavedCache, type SavedCardSummary } from "@/features/saved-cards/services/saved-cards.service";
+import { flushPendingSaves, readSavedCache, savedKey, writeSavedCache, type SavedCardSummary } from "@/features/saved-cards/services/saved-cards.service";
+import { resolveSavedCards, selectMySavedRows } from "@/features/saved-cards/lib/resolve-saved-cards";
 import type { ContactRow } from "@/supabase/database-types";
 import { formatDistanceToNow } from "@/lib/utils";
 import Avatar from "@/components/ui/avatar";
@@ -59,7 +60,6 @@ import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 /* ------------------------------------------------------------------ */
 
 const DEFAULT_CATEGORIES = BUILT_IN_LABELS;
-const PROFILE_FIELDS = "id, owner_name, business_name, job_title, logo_url, avatar_url, username, slug";
 
 type SavedItem = SavedCardSummary & { saved_by: string | null }; // null = me
 type TeamMember = { id: string; name: string };
@@ -128,29 +128,39 @@ function SavedInner() {
       await flushPendingSaves();
       const supabase = createClient();
 
-      const [{ data: mine }, teamRes, membersRes] = await Promise.all([
-        supabase.from("connections").select("connected_user_id, created_at, category").eq("user_id", userId).order("created_at", { ascending: false }),
+      const [mine, teamRes, membersRes] = await Promise.all([
+        selectMySavedRows(supabase, userId),
         isOwner ? supabase.rpc("team_saved_cards") : Promise.resolve({ data: [] }),
         isOwner ? supabase.from("employees").select("id, name, user_id").eq("owner_id", userId).order("created_at") : Promise.resolve({ data: [] }),
       ]);
-      const mineRows = (mine ?? []) as { connected_user_id: string; created_at: string; category?: string | null }[];
-      const teamRows = ((teamRes.data ?? []) as { employee_id: string; employee_name: string; connected_user_id: string; saved_at: string; category?: string | null }[]) ?? [];
+      const mineRows = mine;
+      const teamRows = ((teamRes.data ?? []) as {
+        employee_id: string; employee_name: string; connected_user_id: string;
+        saved_employee_id?: string | null; saved_at: string; category?: string | null;
+      }[]) ?? [];
       // Every team member, with or without a login: contacts come in through
       // their cards either way.
       const members = (membersRes.data ?? []) as { id: string; name: string; user_id: string | null }[];
       if (!cancelled) setTeam(members.map((m) => ({ id: m.id, name: m.name })));
 
-      const ids = Array.from(new Set([...mineRows.map((r) => r.connected_user_id), ...teamRows.map((r) => r.connected_user_id)]));
-      let byId = new Map<string, Omit<SavedCardSummary, "saved_at">>();
-      if (ids.length) {
-        const { data: profs } = await supabase.from("profiles").select(PROFILE_FIELDS).in("id", ids);
-        byId = new Map(((profs ?? []) as Omit<SavedCardSummary, "saved_at">[]).map((p) => [p.id, p]));
-      }
+      // A saved card is a business's main card or one team member's card.
+      const info = await resolveSavedCards(supabase, [
+        ...mineRows,
+        ...teamRows.map((r) => ({ connected_user_id: r.connected_user_id, employee_id: r.saved_employee_id ?? null })),
+      ]);
+      const lookup = (ownerId: string, employeeId: string | null | undefined) =>
+        info.get(savedKey({ id: ownerId, employee_id: employeeId }));
       const mineItems: SavedItem[] = mineRows
-        .map((r) => (byId.get(r.connected_user_id) ? { ...byId.get(r.connected_user_id)!, saved_at: r.created_at, saved_by: null, category: r.category || null } : null))
+        .map((r) => {
+          const c = lookup(r.connected_user_id, r.employee_id);
+          return c ? { ...c, saved_at: r.created_at, saved_by: null, category: r.category || null } : null;
+        })
         .filter(Boolean) as SavedItem[];
       const teamItems: SavedItem[] = teamRows
-        .map((r) => (byId.get(r.connected_user_id) ? { ...byId.get(r.connected_user_id)!, saved_at: r.saved_at, saved_by: r.employee_id, category: r.category || null } : null))
+        .map((r) => {
+          const c = lookup(r.connected_user_id, r.saved_employee_id);
+          return c ? { ...c, saved_at: r.saved_at, saved_by: r.employee_id, category: r.category || null } : null;
+        })
         .filter(Boolean) as SavedItem[];
 
       if (cancelled) return;
@@ -269,21 +279,22 @@ function SavedInner() {
     return list;
   }, [whoContacts, category, q, sortBy, labelGroups]);
 
-  async function updateSavedCardCategory(cardId: string, cat: string) {
+  async function updateSavedCardCategory(card: SavedItem, cat: string) {
     const formatted = cat.trim() || null;
-    setCards((prev) =>
-      prev.map((c) => (c.id === cardId ? { ...c, category: formatted } : c))
-    );
+    const key = savedKey(card);
+    const same = (c: SavedItem) => savedKey(c) === key && c.saved_by === card.saved_by;
+    setCards((prev) => prev.map((c) => (same(c) ? { ...c, category: formatted } : c)));
     setCategorizingCard(null);
 
     const supabase = createClient();
     await supabase.rpc("update_saved_card_category", {
-      p_connected_user_id: cardId,
+      p_connected_user_id: card.id,
       p_category: formatted ?? "",
+      ...(card.employee_id ? { p_employee_id: card.employee_id } : {}),
     } as never);
 
     if (userId) {
-      const updated = cards.map((c) => (c.id === cardId ? { ...c, category: formatted } : c));
+      const updated = cards.filter((c) => !c.saved_by).map((c) => (same(c) ? { ...c, category: formatted } : c));
       writeSavedCache(userId, updated);
     }
   }
@@ -656,12 +667,13 @@ function SavedInner() {
         ) : (
           <ul className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
             {visibleCards.map((p) => (
-              <li key={`${p.id}-${p.saved_by ?? "me"}`} className="flex items-center gap-1 pr-1.5 transition hover:bg-[var(--muted)]">
+              <li key={`${savedKey(p)}-${p.saved_by ?? "me"}`} className="flex items-center gap-1 pr-1.5 transition hover:bg-[var(--muted)]">
                 <button
                   type="button"
                   onClick={() => {
                     const slug = p.username || p.slug;
-                    if (slug) router.push(`/${slug}`);
+                    const href = p.href ?? (slug ? `/${slug}` : null);
+                    if (href) router.push(href);
                   }}
                   className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-3 text-left"
                 >
@@ -775,7 +787,7 @@ function SavedInner() {
           card={categorizingCard}
           allCategories={cardCategories.filter((c) => c !== "All")}
           onClose={() => setCategorizingCard(null)}
-          onSave={(cat) => updateSavedCardCategory(categorizingCard.id, cat)}
+          onSave={(cat) => updateSavedCardCategory(categorizingCard, cat)}
         />
       )}
     </div>

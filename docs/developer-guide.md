@@ -285,7 +285,7 @@ The browser talks to Supabase directly with the public anon key. So **the databa
 | `cards` | A card per profile: `public_slug`, `is_active`, `tap_count` | Anyone reads. Taps only via `record_card_tap()` |
 | `employees` | Team members of a business; `user_id` + `login_enabled` for staff logins; `is_premium`, expiry; `branch_id` (NULL = main office) | Anyone reads (public team pages). Owner manages, **except billing fields and paid-slot limit** (trigger). Staff can only change their own photos |
 | `branches` | A business's other locations: `slug`, `name` and **override** columns (NULL = use the main profile) | Anyone reads active ones; owner reads all of theirs and manages them (each uses a card slot, via `branches_guard`). Staff read; admins all |
-| `connections` | Saved cards: `user_id` saved `connected_user_id` | Own rows. Writes via `save_card()` / `unsave_card()` |
+| `connections` | Saved cards: `user_id` saved `connected_user_id` (+ `employee_id` for a team member's card) | Own rows. Writes via `save_card()` / `unsave_card()` |
 | `contacts` | Visitors who shared their details; card photo paths; category (shown as "label"), note; `branch_id` (set automatically) | Owner sees all; staff see their own card's. Writes via `submit_contact()` / `submit_branch_contact()`; edits via `update_contact_fields()` (owner, or the staff member whose card it was) |
 | `card_upload_tickets` | One-time upload permissions for card photos | Server only (no policies) |
 | `reviews` | In-app reviews (rating + comment) | Public insert via `/api/reviews`; public read |
@@ -301,7 +301,7 @@ Storage buckets: `avatars` (profile, logo, cover, gallery, team photos; public) 
 | --- | --- |
 | `handle_new_user()` | Trigger on `auth.users`: creates the profile and card for every new sign-up |
 | `record_card_tap(p_card_id, p_profile_id)` | Adds 1 to `cards.tap_count` (the anon key can't update `cards`) |
-| `save_card(p_owner_id)` / `unsave_card(...)` | Adds or removes a saved card for the signed-in user |
+| `save_card(p_owner_id, p_employee_id?)` / `unsave_card(...)` | Adds or removes a saved card (a business's main card, or one team member's card) for the signed-in user |
 | `submit_contact(...)` | Records a visitor's details (dedupes by phone/email, normalises Indian numbers, rate-limits, checks card-photo tickets) |
 | `submit_branch_contact(p_branch_id, ...)` | Same, from a branch page: checks the branch, puts its id in a transaction-local setting, calls `submit_contact()`. The `contacts_set_branch` trigger stores it |
 | `my_employee_record()`, `update_my_employee_photo(...)`, `team_saved_cards()` | Staff dashboard reads and photo updates |
@@ -352,6 +352,7 @@ The same pattern guards `employees` (billing fields; adding a member needs a fre
 | `20261030_security_lockdown.sql` | Guard triggers, `profile_admin_notes`, unique payment ids, `primary_card_count` |
 | `20261104_testimonials_clients_phone.sql` | `profiles.testimonials` and `profiles.clients` (jsonb arrays with size checks); `handle_new_user()` copies the sign-up phone into `profiles.phone` |
 | `20261123_custom_links_and_greetings.sql` | `profiles.custom_links` (max 3), `profiles.custom_buttons` (max 10), `profiles.greeting_templates` (max 4), jsonb arrays with size checks |
+| `20261213_saved_employee_cards.sql` | `connections.employee_id` + new unique index; `save_card` / `unsave_card` / `update_saved_card_category` take an optional team member; `team_saved_cards()` returns `saved_employee_id` |
 | `20261201_team_contacts_fixes.sql` | `contacts_guard` allows detaching a contact from a deleted member (fixes "can't delete team member") and trusts the service role; `employees_protect_billing` trusts the service role; `update_contact_fields()`, `rename_contact_label()`; `profiles.contact_label_groups` (max 30, 16 KB) |
 | `20261120_branch_card_slots.sql` | Branches use card slots like team members: `secondary_cards_used()` (employees + branches), new `employees_protect_billing()` and `branches_guard()` |
 | `20261112_branches.sql` | `branches` table + RLS + `branches_guard`; `employees.branch_id` + `employees_branch_guard`; unique `(owner_id, slug)` for employees (skipped with a notice if duplicates exist); `contacts.branch_id` + `contacts_set_branch`; `submit_branch_contact()` |
@@ -472,7 +473,10 @@ When a signed-in person opens someone's card, it's saved to their **Saved → Ca
 | Auto-save | `src/features/saved-cards/components/auto-save-card.tsx` | Mounted on public pages; saves on open, shows a toast with **Undo** |
 | Exit prompt | `src/features/saved-cards/components/save-card-before-leaving-popup.tsx` | For signed-out visitors: offers sign-up when they try to leave |
 | Saved screen | `src/features/saved-cards/components/saved-cards-and-contacts.tsx` | The Saved tab: Cards and Contacts lists |
-| Database | `connections` table, `save_card(p_owner_id)` and `unsave_card(p_owner_id)` functions | One row per (user, saved card) |
+| Resolver | `src/features/saved-cards/lib/resolve-saved-cards.ts` | `resolveSavedCards()` turns rows into name/title/photo/link (main card or team member); `selectMySavedRows()` (works before the migration too) |
+| Database | `connections` table (`employee_id` since `20261213_saved_employee_cards.sql`), `save_card(p_owner_id, p_employee_id?)`, `unsave_card(p_owner_id, p_employee_id?)`, `update_saved_card_category(..., p_employee_id?)`, `team_saved_cards()` (+ `saved_employee_id`) | One row per (user, business, team member or main card) |
+
+**A saved card is a business's main card or one team member's card.** `connections.employee_id` NULL = main card; set = that member's card. The unique index is `(user_id, connected_user_id, coalesce(employee_id, zero uuid))`, so someone can have both saved. On a team member's page (`employee-profile-view.tsx`) `AutoSaveCard` gets the member's name, designation, photo and link (`href`) with `employee_id`; on the business's page it gets the main card. In code a card is identified by `savedKey(card)` = `ownerId` or `ownerId:employeeId` (cache, pending queue, sign-up `?save=` link, exit-prompt key). `save_card` returns false (and the client drops it from the cache) for the owner or a team member of that business looking at its cards. Deleting a team member deletes the saved copies of their card (`ON DELETE CASCADE`). Before 13 Dec 2026, tapping a team member's card saved the owner's main card; those older rows stay as main cards.
 
 ### The flow
 
@@ -483,9 +487,8 @@ When a signed-in person opens someone's card, it's saved to their **Saved → Ca
 ```ts
 export async function saveCard(userId: string, card: SavedCardSummary) {
   upsertCache(userId, card);                        // instant
-  const { error } = await createClient()
-    .rpc("save_card", { p_owner_id: card.id } as never);
-  if (error) { removeFromCache(userId, card.id); throw error; }
+  const { data, error } = await rpcSave(supabase, card.id, card.employee_id ?? null); // p_employee_id only for a member's card
+  if (error || data === false) { removeFromCache(userId, savedKey(card)); throw error ?? new Error("not saved"); }
 }
 ```
 
@@ -495,7 +498,7 @@ The exit prompt arms on the visitor's first touch by pushing a history entry. Wh
 
 If they sign up from the prompt, the card is saved in two ways, so it survives every path:
 
-- **Same phone:** `queuePendingSave(cardId)` adds it to `localStorage` (`nammainfo:pendingSaves`).
+- **Same phone:** `queuePendingSave(savedKey(card))` adds it to `localStorage` (`nammainfo:pendingSaves`).
 - **Different browser** (they open the confirmation email elsewhere): sign-up stores `pending_save` in the account's `user_metadata`.
 
 `flushPendingSaves()` runs after sign-in, sign-up and on the dashboard. It saves both sources, then clears them. Concurrent callers share one in-flight promise, so the Saved page always loads after the save has finished. If any save fails, the queue is kept for next time.

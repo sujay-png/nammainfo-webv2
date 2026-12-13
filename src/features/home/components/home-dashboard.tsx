@@ -28,9 +28,14 @@ import { getCurrentUser } from "@/supabase/current-user";
 import { formatDistanceToNow, initials } from "@/lib/utils";
 import type { Profile, Card, Review, Employee, Connection } from "@/supabase/database-types";
 import UpgradeToProModal from "@/components/UpgradeToProModal";
+import { resolveSavedCards } from "@/features/saved-cards/lib/resolve-saved-cards";
+import { savedKey } from "@/features/saved-cards/services/saved-cards.service";
 
 interface EnrichedConnection extends Connection {
+  /** Set when the saved card is a team member's card. */
+  employee_id?: string | null;
   connected_profile?: {
+    href?: string | null;
     id: string;
     owner_name: string | null;
     business_name: string | null;
@@ -545,17 +550,32 @@ function OwnerHomePage() {
         );
         let enrichedConns: EnrichedConnection[] = rawConns;
         if (targetIds.length > 0) {
-          const { data: profs } = await supabase
-            .from("profiles")
-            .select("id, owner_name, business_name, job_title, avatar_url, logo_url, username, slug")
-            .in("id", targetIds);
-
+          // A saved card is a business's main card or one team member's card.
+          const rows = (rawConns as EnrichedConnection[]).map((c) => ({
+            connected_user_id: c.connected_user_id,
+            employee_id: c.employee_id ?? null,
+          }));
+          const info = await resolveSavedCards(supabase, rows);
           if (isMounted) {
-            const profMap = new Map((profs || []).map((p) => [p.id, p]));
-            enrichedConns = rawConns.map((c) => ({
-              ...c,
-              connected_profile: profMap.get(c.connected_user_id) || null,
-            }));
+            enrichedConns = (rawConns as EnrichedConnection[]).map((c) => {
+              const card = info.get(savedKey({ id: c.connected_user_id, employee_id: c.employee_id }));
+              return {
+                ...c,
+                connected_profile: card
+                  ? {
+                      id: card.id,
+                      owner_name: card.owner_name,
+                      business_name: card.business_name,
+                      job_title: card.job_title,
+                      avatar_url: card.avatar_url ?? null,
+                      logo_url: card.logo_url,
+                      username: card.username,
+                      slug: card.slug,
+                      href: card.href,
+                    }
+                  : null,
+              };
+            });
           }
         }
         if (isMounted) setConnections(enrichedConns);
@@ -876,7 +896,9 @@ function OwnerHomePage() {
                   ? prof.business_name
                   : prof?.job_title || null;
               const photo = prof?.avatar_url || prof?.logo_url;
-              const targetUrl = prof?.username
+              const targetUrl = prof?.href
+                ? prof.href
+                : prof?.username
                 ? `/${prof.username}`
                 : prof?.slug
                   ? `/${prof.slug}`

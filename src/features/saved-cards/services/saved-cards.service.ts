@@ -15,7 +15,12 @@ import { getCurrentUser } from "@/supabase/current-user";
  */
 
 export interface SavedCardSummary {
+  /** The business (profiles.id). */
   id: string;
+  /** Set when this is a team member's card (not the business's main card). */
+  employee_id?: string | null;
+  /** Where the card opens, e.g. /akshara or /akshara/ravi. */
+  href?: string | null;
   owner_name: string | null;
   business_name: string | null;
   job_title: string | null;
@@ -28,6 +33,16 @@ export interface SavedCardSummary {
 }
 
 const PENDING_KEY = "nammainfo:pendingSaves";
+
+/** One saved card = a business's main card, or one team member's card. */
+export function savedKey(c: { id: string; employee_id?: string | null }) {
+  return c.employee_id ? `${c.id}:${c.employee_id}` : c.id;
+}
+/** "ownerId" or "ownerId:employeeId" (used in the sign-up link and the pending queue). */
+function parseKey(key: string): { ownerId: string; employeeId: string | null } {
+  const [ownerId, employeeId] = key.split(":");
+  return { ownerId, employeeId: employeeId || null };
+}
 const cacheKey = (userId: string) => `nammainfo:saved:${userId}`;
 
 /* ---------- local cache ---------- */
@@ -48,13 +63,14 @@ export function writeSavedCache(userId: string, cards: SavedCardSummary[]) {
 }
 
 function upsertCache(userId: string, card: SavedCardSummary) {
-  const list = (readSavedCache(userId) ?? []).filter((c) => c.id !== card.id);
+  const key = savedKey(card);
+  const list = (readSavedCache(userId) ?? []).filter((c) => savedKey(c) !== key);
   writeSavedCache(userId, [card, ...list]);
 }
 
-function removeFromCache(userId: string, ownerId: string) {
+function removeFromCache(userId: string, key: string) {
   const list = readSavedCache(userId);
-  if (list) writeSavedCache(userId, list.filter((c) => c.id !== ownerId));
+  if (list) writeSavedCache(userId, list.filter((c) => savedKey(c) !== key));
 }
 
 /* ---------- pending saves (signed-out taps) ---------- */
@@ -67,10 +83,11 @@ function readPending(): string[] {
   }
 }
 
-export function queuePendingSave(ownerId: string) {
+/** key = savedKey(card): "ownerId" or "ownerId:employeeId". */
+export function queuePendingSave(key: string) {
   try {
-    const list = readPending().filter((id) => id !== ownerId);
-    localStorage.setItem(PENDING_KEY, JSON.stringify([...list, ownerId].slice(-50)));
+    const list = readPending().filter((id) => id !== key);
+    localStorage.setItem(PENDING_KEY, JSON.stringify([...list, key].slice(-50)));
   } catch {}
 }
 
@@ -98,15 +115,20 @@ async function doFlush() {
   if (!user) return;
 
   const fromAccount = (user.user_metadata as { pending_save?: string | null } | undefined)?.pending_save;
-  const ids = new Set(readPending());
-  if (fromAccount) ids.add(fromAccount);
-  ids.delete(user.id);
-  if (ids.size === 0) return;
+  const keys = new Set(readPending());
+  if (fromAccount) keys.add(fromAccount);
+  const todo = Array.from(keys)
+    .map(parseKey)
+    .filter((k) => k.ownerId && k.ownerId !== user.id);
+  if (todo.length === 0) {
+    try {
+      localStorage.removeItem(PENDING_KEY);
+    } catch {}
+    return;
+  }
 
   const supabase = createClient();
-  const results = await Promise.all(
-    Array.from(ids).map((id) => supabase.rpc("save_card", { p_owner_id: id } as never))
-  );
+  const results = await Promise.all(todo.map((k) => rpcSave(supabase, k.ownerId, k.employeeId)));
   if (results.some((r) => r.error)) return; // keep the queue; retry next time
 
   try {
@@ -119,18 +141,31 @@ async function doFlush() {
 
 /* ---------- save / unsave ---------- */
 
+/** Only send p_employee_id for a team member's card, so a database that
+ *  hasn't run 20261213 yet still saves main cards. */
+function rpcSave(supabase: ReturnType<typeof createClient>, ownerId: string, employeeId: string | null) {
+  return supabase.rpc(
+    "save_card",
+    (employeeId ? { p_owner_id: ownerId, p_employee_id: employeeId } : { p_owner_id: ownerId }) as never
+  );
+}
+
 export async function saveCard(userId: string, card: SavedCardSummary) {
   upsertCache(userId, card); // instant
   const supabase = createClient();
-  const { error } = await supabase.rpc("save_card", { p_owner_id: card.id } as never);
-  if (error) {
-    removeFromCache(userId, card.id);
-    throw error;
+  const { data, error } = await rpcSave(supabase, card.id, card.employee_id ?? null);
+  // false = not saved (e.g. your own business's card)
+  if (error || data === false) {
+    removeFromCache(userId, savedKey(card));
+    throw error ?? new Error("not saved");
   }
 }
 
-export async function unsaveCard(userId: string, ownerId: string) {
-  removeFromCache(userId, ownerId); // instant
+export async function unsaveCard(userId: string, ownerId: string, employeeId: string | null = null) {
+  removeFromCache(userId, savedKey({ id: ownerId, employee_id: employeeId })); // instant
   const supabase = createClient();
-  await supabase.rpc("unsave_card", { p_owner_id: ownerId } as never);
+  await supabase.rpc(
+    "unsave_card",
+    (employeeId ? { p_owner_id: ownerId, p_employee_id: employeeId } : { p_owner_id: ownerId }) as never
+  );
 }

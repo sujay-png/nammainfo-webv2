@@ -9,6 +9,7 @@ import {
   flushPendingSaves,
   readSavedCache,
   saveCard,
+  savedKey,
   unsaveCard,
   type SavedCardSummary,
 } from "@/features/saved-cards/services/saved-cards.service";
@@ -28,7 +29,15 @@ type Status = "idle" | "saved" | "undone" | "guest";
  *   is just email + password, then the card is in their Saved Cards.
  * - Viewing your own card: nothing happens.
  */
-export default function AutoSaveCard({ card }: { card: Omit<SavedCardSummary, "saved_at"> }) {
+export default function AutoSaveCard({
+  card,
+  skipFor = [],
+}: {
+  /** The business's main card, or (with employee_id) one team member's card. */
+  card: Omit<SavedCardSummary, "saved_at">;
+  /** Other signed-in users who must not save this card (e.g. the team member themself). */
+  skipFor?: (string | null | undefined)[];
+}) {
   const [status, setStatus] = useState<Status>("idle");
   const [toastVisible, setToastVisible] = useState(false);
   const [hasAccount, setHasAccount] = useState(false);
@@ -62,11 +71,12 @@ export default function AutoSaveCard({ card }: { card: Omit<SavedCardSummary, "s
       userIdRef.current = user.id;
       flushPendingSaves();
 
-      if (user.id === card.id) return; // own card
+      if (user.id === card.id || skipFor.includes(user.id)) return; // own card / own business
 
       // Already saved (e.g. opened from the Saved list)? Just move it to
       // the top quietly — no toast every time you revisit a card.
-      const alreadySaved = (readSavedCache(user.id) ?? []).some((c) => c.id === card.id);
+      const key = savedKey(card);
+      const alreadySaved = (readSavedCache(user.id) ?? []).some((c) => savedKey(c) === key);
       if (alreadySaved) {
         saveCard(user.id, { ...card, saved_at: new Date().toISOString() }).catch(() => {});
         return;
@@ -86,14 +96,14 @@ export default function AutoSaveCard({ card }: { card: Omit<SavedCardSummary, "s
       clearTimeout(hideTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card.id]);
+  }, [card.id, card.employee_id]);
 
   async function undo() {
     const uid = userIdRef.current;
     if (!uid) return;
     setStatus("undone");
     showToast(2500);
-    await unsaveCard(uid, card.id).catch(() => {});
+    await unsaveCard(uid, card.id, card.employee_id ?? null).catch(() => {});
   }
 
   async function saveAgain() {
