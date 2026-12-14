@@ -180,9 +180,9 @@ export const AdminCampaignsView: React.FC<{ isActive?: boolean }> = ({ isActive 
     } catch (err: any) {
       setError(err.message || "Failed to load campaigns");
     } finally {
-      if (!silent) {
-        setLoading(false);
-      }
+      // Always clear: the view can start with loading=true (no cache at first render) and then
+      // run a silent refresh once the admin prefetch fills the cache before the effect fires.
+      setLoading(false);
     }
   }, []);
 
@@ -775,7 +775,7 @@ export const AdminCampaignsView: React.FC<{ isActive?: boolean }> = ({ isActive 
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {loading ? (
+                {loading && !hasLoaded ? (
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-xs text-[var(--muted-foreground)]">
                       <Loader2 size={18} className="animate-spin inline-block mr-2" />
