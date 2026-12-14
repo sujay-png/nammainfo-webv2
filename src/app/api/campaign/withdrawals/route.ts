@@ -78,23 +78,31 @@ export async function POST(req: Request) {
       }
     }
 
-    // Fetch referrals, split earnings and existing withdrawals in parallel
-    const [{ data: referrals }, { data: withdrawals }, earningTotals] = await Promise.all([
-      admin
-        .from("referrals")
-        .select("amount_converted")
-        .eq("campaign_manager_id", userId),
-      admin
-        .from("campaign_withdrawals")
-        .select("amount, status")
-        .eq("campaign_manager_id", userId),
+    // Fetch this partner's split earnings and existing withdrawals in parallel
+    const [{ data: withdrawals, error: withdrawalsErr }, earningTotals] = await Promise.all([
+      fetchAllRows((from, to) =>
+        admin
+          .from("campaign_withdrawals")
+          .select("id, amount, status")
+          .eq("campaign_manager_id", userId)
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
       sumEarningsByBeneficiary(admin, [userId]),
     ]);
 
-    // Earnings are split down the referral chain; before that migration runs, fall back to own referrals.
-    const totalConverted = earningTotals
-      ? earningTotals.get(userId) || 0
-      : (referrals || []).reduce((sum, r) => sum + (Number(r.amount_converted) || 0), 0);
+    // Never guess a balance: if either lookup fails, refuse instead of falling back to the
+    // full referral amounts (which include the shares paid to people above this partner).
+    if (withdrawalsErr || !earningTotals) {
+      console.error("[Campaign Withdrawals POST] Balance lookup failed:", withdrawalsErr);
+      return NextResponse.json(
+        { error: "Could not confirm your balance right now. Please try again in a moment." },
+        { status: 503 }
+      );
+    }
+
+    // Earnings are split down the referral chain; this partner's balance is only their own share.
+    const totalConverted = earningTotals.get(userId) || 0;
 
     let totalTransferredOrPending = 0;
     (withdrawals || []).forEach((w) => {

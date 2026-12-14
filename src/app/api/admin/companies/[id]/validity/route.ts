@@ -16,6 +16,16 @@ const validityUpdateSchema = z.object({
   subscriptionPlan: z.enum(["free", "pro", "trial", "lifetime"]).optional(),
 });
 
+/** A renewal counts once per ~year the expiry moves forward (330 days, to allow early renewals). */
+const RENEWAL_MIN_DAYS = 330;
+function countRenewedYears(oldExpiry: string | null, newExpiry: string): number {
+  const oldMs = oldExpiry ? new Date(oldExpiry).getTime() : NaN;
+  const newMs = new Date(newExpiry).getTime();
+  if (!Number.isFinite(oldMs) || !Number.isFinite(newMs)) return 0;
+  const extendedDays = (newMs - oldMs) / (24 * 60 * 60 * 1000);
+  return extendedDays >= RENEWAL_MIN_DAYS ? Math.floor(extendedDays / RENEWAL_MIN_DAYS) : 0;
+}
+
 export async function POST(
   request: Request,
   { params }: { params: { id: string } }
@@ -82,7 +92,7 @@ export async function POST(
     // Check current status so we never override manual admin suspensions
     const { data: currentProfile } = await supabase
       .from("profiles")
-      .select("status, slug, username, phone, owner_name, business_name, subscription_plan, card_process")
+      .select("status, slug, username, phone, owner_name, business_name, subscription_plan, membership_expires_at, card_process")
       .eq("id", id)
       .single();
 
@@ -176,19 +186,27 @@ export async function POST(
         parsed.data.membershipExpiresAt &&
         parsed.data.subscriptionPlan !== "free"
       ) {
-        // Pro renewal extension -> Award ₹500 to partner
-        const { data: refRow } = await supabase
-          .from("referrals")
-          .select("id, amount_converted, renewal_count")
-          .eq("referred_user_id", id)
-          .maybeSingle();
+        // Pro renewal extension -> Award ₹500 to partner per year the expiry actually moves forward.
+        // Saving the form without extending (date fixes, unchanged saves) must not pay anything.
+        const renewedYears = countRenewedYears(
+          currentProfile?.membership_expires_at ?? null,
+          parsed.data.membershipExpiresAt
+        );
+        const { data: refRow } =
+          renewedYears > 0
+            ? await supabase
+                .from("referrals")
+                .select("id, amount_converted, renewal_count")
+                .eq("referred_user_id", id)
+                .maybeSingle()
+            : { data: null };
 
         if (refRow) {
           await supabase
             .from("referrals")
             .update({
-              amount_converted: (Number(refRow.amount_converted) || 0) + 500,
-              renewal_count: (Number(refRow.renewal_count) || 0) + 1,
+              amount_converted: (Number(refRow.amount_converted) || 0) + 500 * renewedYears,
+              renewal_count: (Number(refRow.renewal_count) || 0) + renewedYears,
               updated_at: new Date().toISOString(),
             })
             .eq("id", refRow.id);

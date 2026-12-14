@@ -196,8 +196,17 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
         .eq("referred_user_id", userId)
         .maybeSingle();
 
-      // Lookup coupon reward if a coupon code was applied on checkout or signup
-      const effectiveCouponCode = couponCodeFromOrder || existingRef?.coupon_code || null;
+      // The reward depends on the discount the customer actually got on this order, which
+      // create-order records in the Razorpay notes. A coupon stored on the referral row or
+      // profile that was not applied at checkout must not lower (or raise) the reward.
+      const rawDiscountNote = notes.discountAmount;
+      const hasDiscountNote = rawDiscountNote !== undefined && rawDiscountNote !== null && rawDiscountNote !== "";
+      const discountGiven = Math.max(0, Number(rawDiscountNote) || 0);
+      const effectiveCouponCode = hasDiscountNote
+        ? discountGiven > 0
+          ? couponCodeFromOrder || null
+          : null
+        : couponCodeFromOrder || existingRef?.coupon_code || null; // orders created before discountAmount was recorded
       let matchedCoupon: { id: string; campaign_manager_id: string; code: string; discount_amount?: number; reward_amount?: number } | null = null;
       if (effectiveCouponCode) {
         const { data: cpn } = await admin
@@ -208,7 +217,9 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
         if (cpn) matchedCoupon = cpn as any;
       }
 
-      const couponReward = matchedCoupon
+      const couponReward = hasDiscountNote
+        ? getCouponRewardAmount(discountGiven)
+        : matchedCoupon
         ? Number(matchedCoupon.reward_amount) ||
           getCouponRewardAmount(Number(matchedCoupon.discount_amount) || parseDiscountFromCouponCode(matchedCoupon.code) || 500)
         : effectiveCouponCode
@@ -217,19 +228,19 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
 
       if (existingRef) {
         // Partner reward pool is ₹1,000 minus customer coupon discount (₹800 for ₹200 off, ₹700 for ₹300 off, ₹500 for ₹500 off, ₹1,000 with no coupon)
-        const earnedCommission = effectiveCouponCode ? couponReward : 1000;
+        const earnedCommission = couponReward;
         await admin
           .from("referrals")
           .update({
             status: "converted",
             amount_pending: 0,
             amount_converted: Math.max(earnedCommission, Number(existingRef.amount_converted) || earnedCommission),
-            coupon_code: couponCodeFromOrder || existingRef.coupon_code || null,
+            coupon_code: effectiveCouponCode || existingRef.coupon_code || null,
             converted_at: now.toISOString(),
             updated_at: now.toISOString(),
           })
           .eq("id", existingRef.id);
-      } else if (couponCodeFromOrder && matchedCoupon && matchedCoupon.campaign_manager_id !== userId) {
+      } else if (effectiveCouponCode && matchedCoupon && matchedCoupon.campaign_manager_id !== userId) {
         await admin.from("referrals").insert({
           campaign_manager_id: matchedCoupon.campaign_manager_id,
           referred_user_id: userId,

@@ -211,7 +211,57 @@ export async function POST(req: Request) {
     // Determine if ref was a direct coupon or came via profile/card link
     const isDirectCoupon = Boolean(couponTier && couponCode);
 
-    // 2. Update referee's profile: set referred_by (and only set referred_by_code if they directly used coupon)
+    // 2. The first referrer wins. A customer who already has a referrer is never moved to
+    //    another partner by opening a different link later: the referral row (who gets paid),
+    //    profiles.referred_by (the chain above them) and the auto-applied coupon must stay in step.
+    const [{ data: existingRef }, { data: refereeProfile }] = await Promise.all([
+      admin
+        .from("referrals")
+        .select("id, campaign_manager_id, coupon_code")
+        .eq("referred_user_id", user.id)
+        .maybeSingle(),
+      admin
+        .from("profiles")
+        .select("referred_by, referred_by_code")
+        .eq("id", user.id)
+        .maybeSingle(),
+    ]);
+
+    if (existingRef) {
+      return NextResponse.json({
+        success: false,
+        message: "Already linked to a partner",
+        referredBy: existingRef.campaign_manager_id,
+        couponCode: existingRef.coupon_code ?? null,
+      });
+    }
+    if (refereeProfile?.referred_by && refereeProfile.referred_by !== referrer.id) {
+      return NextResponse.json({
+        success: false,
+        message: "Already linked to a partner",
+        referredBy: refereeProfile.referred_by,
+        couponCode: refereeProfile.referred_by_code ?? null,
+      });
+    }
+
+    // 3. Create the pending referral first. referred_user_id is unique, so if two link calls
+    //    race (signup + onboarding), only one insert succeeds and only that one updates the profile.
+    const { error: insertErr } = await admin.from("referrals").insert({
+      campaign_manager_id: referrer.id,
+      referred_user_id: user.id,
+      coupon_code: isDirectCoupon ? couponCode : null,
+      source: isDirectCoupon ? "coupon" : "card",
+      status: "pending",
+      amount_pending: isDirectCoupon ? (couponRewardAmount ?? 500) : 1000,
+      amount_converted: 0,
+      amount_transferred: 0,
+    });
+
+    if (insertErr) {
+      return NextResponse.json({ success: false, message: "Already linked to a partner" });
+    }
+
+    // 4. Update referee's profile: set referred_by (and only set referred_by_code if they directly used coupon)
     await admin
       .from("profiles")
       .update({
@@ -220,25 +270,7 @@ export async function POST(req: Request) {
       })
       .eq("id", user.id);
 
-    // 3. Insert or ensure pending referral record
-    const { data: existingRef } = await admin
-      .from("referrals")
-      .select("id")
-      .eq("referred_user_id", user.id)
-      .maybeSingle();
-
-    if (!existingRef) {
-      await admin.from("referrals").insert({
-        campaign_manager_id: referrer.id,
-        referred_user_id: user.id,
-        coupon_code: isDirectCoupon ? couponCode : null,
-        source: isDirectCoupon ? "coupon" : "card",
-        status: "pending",
-        amount_pending: isDirectCoupon ? (couponRewardAmount ?? 500) : 1000,
-        amount_converted: 0,
-        amount_transferred: 0,
-      });
-
+    {
       const { data: referee } = await admin
         .from("profiles")
         .select("business_name, owner_name, email")

@@ -62,6 +62,16 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: refError.message }, { status: 500 });
     }
 
+    // Without the split earnings we can't tell this partner's share, so show an error
+    // rather than the full referral amounts (which include what people above them get).
+    if (!myEarnings) {
+      console.error("[Campaign Referrals API] Could not load referral earnings");
+      return NextResponse.json(
+        { error: "Could not load your earnings right now. Please try again in a moment." },
+        { status: 503 }
+      );
+    }
+
     const referrals = rawReferrals || [];
     const refereeUserIds = referrals.map((r: any) => r.referred_user_id);
 
@@ -122,7 +132,7 @@ export async function GET(request: Request) {
     const earnedThroughUser = new Map<string, number>();
     let totalEarned = 0;
     let networkEarned = 0;
-    (myEarnings || []).forEach((e) => {
+    myEarnings.forEach((e) => {
       totalEarned += e.amount;
       if (e.level > 1) networkEarned += e.amount;
       earnedByReferral.set(e.referral_id, (earnedByReferral.get(e.referral_id) || 0) + e.amount);
@@ -130,7 +140,7 @@ export async function GET(request: Request) {
         earnedThroughUser.set(e.via_user_id, (earnedThroughUser.get(e.via_user_id) || 0) + e.amount);
       }
     });
-    const shareFactor = myEarnings ? myDirectShare / 100 : 1;
+    const shareFactor = myDirectShare / 100;
 
     if (profiles) {
       profiles.forEach((p: any) => profileMap.set(p.id, p));
@@ -197,9 +207,7 @@ export async function GET(request: Request) {
 
       // Your share only: the rest of each referral goes to the people above you.
       const pendingAmount = Math.round((Number(r.amount_pending) || 0) * shareFactor);
-      const convertedAmount = myEarnings
-        ? earnedByReferral.get(r.id) || 0
-        : Number(r.amount_converted) || 0;
+      const convertedAmount = earnedByReferral.get(r.id) || 0;
       totalPendingAmount += pendingAmount;
       totalConvertedAmount += convertedAmount;
 
@@ -263,7 +271,7 @@ export async function GET(request: Request) {
         cardProcess: p.card_process || {},
         // People this referral has referred, and everything you earned through them.
         referCount: referCountByUser.get(r.referred_user_id) || 0,
-        earnedThrough: myEarnings ? earnedThroughUser.get(r.referred_user_id) || 0 : convertedAmount,
+        earnedThrough: earnedThroughUser.get(r.referred_user_id) || 0,
         teamCount,
         teamMembers: team.map((t) => ({
           id: t.id,
@@ -277,7 +285,7 @@ export async function GET(request: Request) {
     });
 
     // Total earned includes your network (people your referrals referred).
-    if (myEarnings) totalConvertedAmount = totalEarned;
+    totalConvertedAmount = totalEarned;
     const withdrawableBalance = Math.max(0, totalConvertedAmount - totalTransferred);
 
     // Resolve public referral slug (preferring live profile username / card slug, and employee path for employee Partners)
