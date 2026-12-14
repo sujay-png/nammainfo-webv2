@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
+import {
+  TOTAL_REFERRAL_POOL,
+  getCouponRewardAmount,
+  parseDiscountFromCouponCode,
+} from "@/lib/coupons/tiers";
 
 const validityUpdateSchema = z.object({
   subscriptionStartedAt: z.string().nullable().optional(),
@@ -132,7 +137,8 @@ export async function POST(
     // Campaign Manager Referral Commission Fulfillment
     try {
       if (parsed.data.subscriptionPlan === "pro" && currentProfile?.subscription_plan !== "pro") {
-        // Converted from Trial/Free to Pro -> Award ₹500 (if coupon used) or ₹1,000 (if no coupon used)
+        // Converted from Trial/Free to Pro -> Award ₹1,000 minus the coupon discount
+        // (₹800 / ₹700 / ₹500 for ₹200 / ₹300 / ₹500 coupons, full ₹1,000 with no coupon)
         const { data: refRow } = await supabase
           .from("referrals")
           .select("id, amount_converted, coupon_code")
@@ -140,7 +146,20 @@ export async function POST(
           .maybeSingle();
 
         if (refRow) {
-          const reward = refRow.coupon_code ? 500 : 1000;
+          let reward = TOTAL_REFERRAL_POOL;
+          if (refRow.coupon_code) {
+            const { data: cpn } = await supabase
+              .from("campaign_coupons")
+              .select("code, discount_amount, reward_amount")
+              .eq("code", refRow.coupon_code)
+              .maybeSingle();
+            reward = cpn
+              ? Number(cpn.reward_amount) ||
+                getCouponRewardAmount(
+                  Number(cpn.discount_amount) || parseDiscountFromCouponCode(cpn.code) || 500
+                )
+              : getCouponRewardAmount(parseDiscountFromCouponCode(refRow.coupon_code) || 500);
+          }
           await supabase
             .from("referrals")
             .update({
