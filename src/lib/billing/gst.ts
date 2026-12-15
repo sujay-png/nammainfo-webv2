@@ -151,6 +151,7 @@ export interface Quote {
   /** The plan's dates at the time of checkout (null: no date). See planPeriodFor. */
   planStartedAt?: string | null;
   planExpiresAt?: string | null;
+  planIsTrial?: boolean;
   total: number;
 }
 
@@ -194,7 +195,7 @@ function line(description: string, hsn: string, quantity: number, rate: number, 
 /** What goes on the bill for each kind of purchase. */
 export const orderLines = {
   proInitial: (basePrice: number, extraCards: number, extraCardPrice: number): QuoteLine[] => [
-    line("Namma Info Pro Membership", SAC_MEMBERSHIP, 1, basePrice, [
+    line("nammainfo.in Membership", SAC_MEMBERSHIP, 1, basePrice, [
       "1 year membership",
       "Includes 1 custom primary NFC card",
     ]),
@@ -216,7 +217,7 @@ export const orderLines = {
     ),
   ],
   renewal: (totalCards: number, unitPrice: number): QuoteLine[] => [
-    line("Namma Info Pro Membership Renewal", SAC_MEMBERSHIP, totalCards, unitPrice, [
+    line("nammainfo.in Membership Renewal", SAC_MEMBERSHIP, totalCards, unitPrice, [
       "1 year, primary card" +
         (totalCards > 1 ? ` and ${totalCards - 1} team / branch ${totalCards === 2 ? "card" : "cards"}` : ""),
     ]),
@@ -287,27 +288,46 @@ export const PLAN_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 export interface PlanPeriod {
   from: string;
   to: string;
+  /** Unused free trial days added on top of the year. The dates include them. */
+  trialDays?: number;
+}
+
+/** Calendar days between two moments, in Indian time, so the count matches the printed dates. */
+function daysBetween(from: number, to: number): number {
+  const IST = 5.5 * 60 * 60 * 1000;
+  const DAY = 24 * 60 * 60 * 1000;
+  return Math.floor((to + IST) / DAY) - Math.floor((from + IST) / DAY);
+}
+
+/** "365 days + 77 free trial days = 442 days" */
+export function planDaysLabel(trialDays: number): string {
+  const year = PLAN_YEAR_MS / (24 * 60 * 60 * 1000);
+  if (trialDays <= 0) return `${year} days`;
+  return `${year} days + ${trialDays} free trial ${trialDays === 1 ? "day" : "days"} = ${year + trialDays} days`;
 }
 
 /**
  * The plan dates to show for a payment, or null when they are not known.
- * Same rules as fulfill-payment.ts: Pro runs a year from payment, and a renewal
- * adds a year to the end of the current plan. Cards bought during a plan follow
+ * Same rules as fulfill-payment.ts: Pro runs a year from payment, plus any unused
+ * free trial days, and a renewal adds a year to the end of the current plan. Cards bought during a plan follow
  * the primary card, so they show that plan's own start and end.
  */
 export function planPeriodFor(
   orderType: OrderType,
   paidAt: string,
-  plan: { planStartedAt?: string | null; planExpiresAt?: string | null }
+  plan: { planStartedAt?: string | null; planExpiresAt?: string | null; planIsTrial?: boolean }
 ): PlanPeriod | null {
-  const { planStartedAt, planExpiresAt } = plan;
+  const { planStartedAt, planExpiresAt, planIsTrial } = plan;
   const paid = new Date(paidAt).getTime();
   const expires = planExpiresAt ? new Date(planExpiresAt).getTime() : 0;
   const period = (from: number, to: number) => ({
     from: new Date(from).toISOString(),
     to: new Date(to).toISOString(),
   });
-  if (orderType === "pro_initial") return period(paid, paid + PLAN_YEAR_MS);
+  if (orderType === "pro_initial" || (orderType === "renewal" && planIsTrial)) {
+    const yearStart = planIsTrial ? Math.max(paid, expires) : paid;
+    return { ...period(paid, yearStart + PLAN_YEAR_MS), trialDays: daysBetween(paid, yearStart) };
+  }
   if (orderType === "renewal") {
     if (planExpiresAt === undefined) return null;
     const start = Math.max(paid, expires);
@@ -315,11 +335,13 @@ export function planPeriodFor(
   }
   if (expires <= paid) return null;
   // The start date on the profile is the first purchase and stays the same on
-  // renewal, so find the plan year the payment falls in.
+  // renewal, so find the plan year the payment falls in. The first one can be
+  // longer than a year (unused free trial days).
   const firstStart = planStartedAt ? new Date(planStartedAt).getTime() : 0;
   let start = expires - PLAN_YEAR_MS;
   while (start > paid) start -= PLAN_YEAR_MS;
-  return period(Math.max(start, Math.min(firstStart, paid)), expires);
+  const isFirstYear = daysBetween(firstStart, start) < 365;
+  return period(isFirstYear ? Math.min(firstStart, paid) : start, expires);
 }
 
 /** Name of a purchase, for order lists. */

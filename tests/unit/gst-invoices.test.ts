@@ -125,7 +125,7 @@ test("invoice buyer: checkout address wins, and is not mixed with the profile's 
 
 test("the invoice PDF renders on one page, and a long order continues on more", async () => {
   const invoice = (members: number): InvoiceRecord => ({
-    invoice_number: "ADINI-2627-12001",
+    invoice_number: "NI-2627-12-001",
     order_id: "o",
     profile_id: "p",
     issued_at: "2026-12-15T06:00:00Z",

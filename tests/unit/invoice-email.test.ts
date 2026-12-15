@@ -1,6 +1,6 @@
 import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { buildQuote, orderLines, planPeriodFor } from "../../src/lib/billing/gst";
+import { buildQuote, orderLines, planDaysLabel, planPeriodFor } from "../../src/lib/billing/gst";
 import { INVOICE_COMPANY } from "../../src/lib/invoices/company";
 import { buildInvoiceEmail } from "../../src/lib/invoices/email-template";
 import {
@@ -13,7 +13,7 @@ import { buildInvoiceBuyer } from "../../src/lib/invoices/service";
 function makeInvoice(overrides: Record<string, unknown> = {}): any {
   return {
     id: "i1",
-    invoice_number: "ADINI-2627-12001",
+    invoice_number: "NI-2627-12-001",
     order_id: "o1",
     profile_id: "p1",
     issued_at: "2026-12-15T06:00:00Z",
@@ -113,7 +113,7 @@ test("emails the PDF from billing@nammainfo.in, once, even when checkout and web
   const { body } = sent[0];
   assert.match(body.from, /<billing@nammainfo\.in>/);
   assert.deepEqual(body.to, ["buyer@example.com"]);
-  assert.equal(body.attachments[0].filename, "ADINI-2627-12001.pdf");
+  assert.equal(body.attachments[0].filename, "NI-2627-12-001.pdf");
   assert.equal(Buffer.from(body.attachments[0].content, "base64").subarray(0, 5).toString(), "%PDF-");
   assert.ok(invoice.emailed_at);
 });
@@ -174,7 +174,20 @@ test("customer names are escaped in the email", () => {
 test("plan dates: Pro from payment, renewals from the current end, cards follow the primary plan", () => {
   const paid = "2026-12-15T06:00:00.000Z";
   const plan = { planStartedAt: "2026-06-01T06:00:00.000Z", planExpiresAt: "2027-06-01T06:00:00.000Z" };
-  assert.deepEqual(planPeriodFor("pro_initial", paid, {}), { from: paid, to: "2027-12-15T06:00:00.000Z" });
+  assert.deepEqual(planPeriodFor("pro_initial", paid, {}), { from: paid, to: "2027-12-15T06:00:00.000Z", trialDays: 0 });
+  // Upgrading with 77 trial days left: both checkout routes give 365 + 77 days.
+  const trial = { planStartedAt: "2026-11-22T06:00:00.000Z", planExpiresAt: "2027-03-02T06:00:00.000Z", planIsTrial: true };
+  for (const type of ["pro_initial", "renewal"] as const) {
+    assert.deepEqual(planPeriodFor(type, paid, trial), { from: paid, to: "2028-03-01T06:00:00.000Z", trialDays: 77 });
+  }
+  assert.equal(planDaysLabel(77), "365 days + 77 free trial days = 442 days");
+  // Cards bought at any time in that long first plan show its full dates.
+  for (const boughtAt of ["2027-01-05T06:00:00.000Z", "2027-06-05T06:00:00.000Z"]) {
+    assert.deepEqual(planPeriodFor("team_addon", boughtAt, { planStartedAt: paid, planExpiresAt: "2028-03-01T06:00:00.000Z" }), {
+      from: paid,
+      to: "2028-03-01T06:00:00.000Z",
+    });
+  }
   assert.deepEqual(planPeriodFor("renewal", paid, plan), {
     from: "2027-06-01T06:00:00.000Z",
     to: "2028-05-31T06:00:00.000Z",

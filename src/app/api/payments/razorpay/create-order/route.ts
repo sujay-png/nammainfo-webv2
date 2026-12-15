@@ -235,6 +235,7 @@ export async function POST(req: Request) {
       }),
       planStartedAt: profile.subscription_started_at ?? null,
       planExpiresAt: profile.membership_expires_at ?? null,
+      planIsTrial: profile.subscription_plan === "trial",
     };
     const amountInPaise = Math.round(quote.total * 100);
     const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now().toString().slice(-6)}`;

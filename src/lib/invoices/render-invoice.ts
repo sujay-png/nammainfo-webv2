@@ -1,6 +1,6 @@
 import path from "node:path";
 import PDFDocument from "pdfkit";
-import { GST_PERCENT } from "@/lib/billing/gst";
+import { GST_PERCENT, planDaysLabel } from "@/lib/billing/gst";
 import { amountInWords } from "./amount-in-words";
 import type { InvoiceRecord } from "./service";
 
@@ -36,7 +36,7 @@ const COL = { sl: LEFT, item: 56, hsn: 284, qty: 338, rate: 392, per: 450, amoun
 
 const HEADER_BOTTOM = 218;
 const ITEMS_TOP = HEADER_BOTTOM + 20;
-const FOOTER_HEIGHT = 238;
+const FOOTER_HEIGHT = 262; // includes the space for the signature
 const LAST_PAGE_ITEMS_BOTTOM = BOTTOM - FOOTER_HEIGHT;
 const FULL_PAGE_ITEMS_BOTTOM = BOTTOM - 24;
 
@@ -174,6 +174,9 @@ export function renderInvoicePdf(invoice: InvoiceRecord): Promise<Buffer> {
   if (planPeriod) {
     const dates = `Plan period: ${formatDate(planPeriod.from)} to ${formatDate(planPeriod.to)}`;
     rows.push({ height: 12, item: { text: dates, style: "regular", size: 8.5 } });
+    if (planPeriod.trialDays) {
+      rows.push({ height: 11, item: { text: planDaysLabel(planPeriod.trialDays), style: "italic", size: 8 } });
+    }
     spacer(4);
   }
 
@@ -436,6 +439,8 @@ export function renderInvoicePdf(invoice: InvoiceRecord): Promise<Buffer> {
     hLine(signTop, MID, RIGHT);
     vLine(MID, top, BOTTOM);
     draw(`for ${seller.name}`, RIGHT - PAD, signTop + 11, "bold", 8, "right");
+    // Centred between the two lines of text.
+    doc.image(path.join(ASSETS, "signature.png"), RIGHT - PAD - 104, signTop + 15, { width: 104 });
     draw("Authorised Signatory", RIGHT - PAD, BOTTOM - 6, "regular", 8, "right");
 
     doc.rect(LEFT, HEADER_BOTTOM, RIGHT - LEFT, BOTTOM - HEADER_BOTTOM).stroke();

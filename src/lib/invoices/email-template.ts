@@ -1,4 +1,4 @@
-import { GST_PERCENT, formatRupees } from "@/lib/billing/gst";
+import { GST_PERCENT, formatRupees, planDaysLabel } from "@/lib/billing/gst";
 import type { InvoiceData, InvoiceRecord } from "./service";
 
 /**
@@ -49,19 +49,28 @@ function copyFor(data: InvoiceData): Copy {
   switch (data.orderType) {
     case "pro_initial":
       return {
-        heading: "Your Pro plan is active",
+        heading: "Your nammainfo.in membership is active",
         intro:
-          "Thank you for choosing Namma Info Pro. We have received your payment and will now prepare your NFC card. Your tax invoice is attached.",
+          "Thank you for choosing nammainfo.in. We have received your payment and will now prepare your NFC card. Your tax invoice is attached.",
         periodTitle: "Your plan",
         button: orders,
       };
     case "renewal":
+      if (data.planPeriod?.trialDays !== undefined) {
+        return {
+          heading: "Your nammainfo.in membership is active",
+          intro:
+            "Thank you for choosing nammainfo.in. We have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
+          periodTitle: "Your plan",
+          button: home,
+        };
+      }
       return {
         heading: data.planPeriod
-          ? `Your Pro plan is active until ${formatDay(data.planPeriod.to)}`
-          : "Your Pro plan is confirmed",
+          ? `Your nammainfo.in membership is active until ${formatDay(data.planPeriod.to)}`
+          : "Your nammainfo.in membership is confirmed",
         intro:
-          "Thank you for staying with Namma Info. We have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
+          "Thank you for staying with nammainfo.in. We have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
         periodTitle: "This payment covers",
         button: home,
       };
@@ -89,6 +98,10 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
   const { buyer, quote, paymentId, planPeriod } = data;
   const copy = copyFor(data);
   const name = buyer.contactName || buyer.name;
+
+  // Only for payments that buy a year; cards bought mid-plan just show the plan's dates.
+  const buysAYear = data.orderType === "pro_initial" || data.orderType === "renewal";
+  const planDays = planPeriod && buysAYear ? planDaysLabel(planPeriod.trialDays ?? 0) : null;
 
   const items = quote.lines.map((l) => ({
     label: l.quantity > 1 ? `${l.description} × ${l.quantity}` : l.description,
@@ -119,7 +132,7 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
     "",
     copy.intro,
     "",
-    ...(planPeriod ? [`${copy.periodTitle}: ${formatDay(planPeriod.from)} to ${formatDay(planPeriod.to)}`, ""] : []),
+    ...(planPeriod ? [`${copy.periodTitle}: ${formatDay(planPeriod.from)} to ${formatDay(planPeriod.to)}${planDays ? ` (${planDays})` : ""}`, ""] : []),
     ...items.flatMap((i) => [`${i.label}: ${i.value}`, ...i.details.map((d) => `  ${d}`)]),
     ...charges.map(([label, value]) => `${label}: ${value}`),
     `Total paid: ${formatRupees(quote.total)}`,
@@ -129,7 +142,7 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
     `${copy.button.label}: ${copy.button.url}`,
     "",
     "Questions about this invoice? Reply to this email.",
-    "Namma Info",
+    "nammainfo.in",
   ].join("\n");
 
   const row = (label: string, value: string, style: string) =>
@@ -151,10 +164,17 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
                 </tr>
                 <tr>
                   <td width="50%" style="padding:6px 8px 14px 16px; font-size:12px; line-height:18px; color:#737373;">From<br>
-                    <strong style="font-size:15px; line-height:22px; font-weight:600; color:#0A0A0A;">${formatDay(planPeriod.from)}</strong></td>
+                    <strong style="font-size:15px; line-height:22px; font-weight:600; color:#0A0A0A; white-space:nowrap;">${formatDay(planPeriod.from)}</strong></td>
                   <td width="50%" style="padding:6px 16px 14px 8px; font-size:12px; line-height:18px; color:#737373;">To<br>
-                    <strong style="font-size:15px; line-height:22px; font-weight:600; color:#0A0A0A;">${formatDay(planPeriod.to)}</strong></td>
+                    <strong style="font-size:15px; line-height:22px; font-weight:600; color:#0A0A0A; white-space:nowrap;">${formatDay(planPeriod.to)}</strong></td>
                 </tr>
+                ${
+                  planDays
+                    ? `<tr>
+                  <td colspan="2" style="padding:0 16px 14px 16px; font-size:13px; line-height:20px; color:#404040;">${planDays}</td>
+                </tr>`
+                    : ""
+                }
               </table>`
     : "";
 
@@ -187,7 +207,7 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
                 <tr>
                   <td align="center" style="padding:0 0 20px 0; border-bottom:1px solid #E5E5E5;">
                     <a href="${SITE}" style="text-decoration:none; color:#0A0A0A;">
-                      <img src="${SITE}/icons/icon-192.png" width="72" height="72" alt="Namma Info" style="display:block; margin:0 auto; border:0; ${FONT} font-size:16px; font-weight:600; line-height:20px; color:#0A0A0A; text-decoration:none;">
+                      <img src="${SITE}/icons/icon-192.png" width="72" height="72" alt="nammainfo.in" style="display:block; margin:0 auto; border:0; ${FONT} font-size:16px; font-weight:600; line-height:20px; color:#0A0A0A; text-decoration:none;">
                     </a>
                   </td>
                 </tr>
@@ -231,7 +251,7 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
               <!-- Button -->
               <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td style="border-radius:5px; background-color:#0A0A0A;">
+                  <td style="border-radius:5px; border:1px solid #404040; background-color:#0A0A0A;">
                     <a href="${copy.button.url}"
                        style="display:inline-block; padding:13px 24px; font-size:15px; line-height:20px; font-weight:600; color:#FFFFFF; text-decoration:none; border-radius:5px;">
                       ${copy.button.label}
@@ -254,7 +274,7 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
           <tr>
             <td style="padding:20px 4px 0 4px; ${FONT} font-size:12px; line-height:18px; color:#737373;">
               Questions about this invoice? Just reply to this email.<br>
-              Sent by Namma Info · <a href="${SITE}" style="color:#737373; text-decoration:underline;">nammainfo.in</a>
+              Sent by <a href="${SITE}" style="color:#737373; text-decoration:underline;">nammainfo.in</a>
             </td>
           </tr>
         </table>

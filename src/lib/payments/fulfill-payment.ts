@@ -143,12 +143,17 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
   const now = new Date();
   const { data: profile } = await admin
     .from("profiles")
-    .select("membership_expires_at, purchased_id_count, primary_card_count, slug, username")
+    .select("subscription_plan, membership_expires_at, purchased_id_count, primary_card_count, slug, username")
     .eq("id", userId)
     .single();
 
+  // Unused free trial days are never lost: the paid year starts when the trial would have ended.
+  const wasTrial = profile?.subscription_plan === "trial";
+  const currentExpiry = profile?.membership_expires_at ? new Date(profile.membership_expires_at).getTime() : 0;
+
   if (orderType === "pro_initial") {
-    const expires = new Date(now.getTime() + YEAR_MS).toISOString();
+    const yearStart = wasTrial ? Math.max(now.getTime(), currentExpiry) : now.getTime();
+    const expires = new Date(yearStart + YEAR_MS).toISOString();
     const [{ count: empCount }, { count: branchCount }, { data: addonOrders }] = await Promise.all([
       admin.from("employees").select("id", { count: "exact", head: true }).eq("owner_id", userId),
       admin.from("branches").select("id", { count: "exact", head: true }).eq("owner_id", userId),
@@ -177,15 +182,16 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
       .update({ is_premium: true, subscription_expires_at: expires, subscription_started_at: now.toISOString() })
       .eq("owner_id", userId);
   } else if (orderType === "renewal") {
-    const current = profile?.membership_expires_at ? new Date(profile.membership_expires_at).getTime() : 0;
-    const expires = new Date(Math.max(now.getTime(), current) + YEAR_MS).toISOString();
+    const expires = new Date(Math.max(now.getTime(), currentExpiry) + YEAR_MS).toISOString();
+    // First payment after a free trial: the paid plan starts today.
+    const started = wasTrial ? { subscription_started_at: now.toISOString() } : {};
     await admin
       .from("profiles")
-      .update({ membership_expires_at: expires, is_member: true, subscription_plan: "pro", status: "active" })
+      .update({ membership_expires_at: expires, is_member: true, subscription_plan: "pro", status: "active", ...started })
       .eq("id", userId);
     await admin
       .from("employees")
-      .update({ is_premium: true, subscription_expires_at: expires })
+      .update({ is_premium: true, subscription_expires_at: expires, ...started })
       .eq("owner_id", userId);
   } else if (orderType === "team_addon") {
     await admin

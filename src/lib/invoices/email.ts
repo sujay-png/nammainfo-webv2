@@ -12,7 +12,7 @@ import type { InvoiceRecord } from "./service";
  * Needs RESEND_API_KEY, and nammainfo.in verified as a domain in Resend.
  */
 
-const FROM = "Namma Info Billing <billing@nammainfo.in>";
+const FROM = "nammainfo.in Billing <billing@nammainfo.in>";
 const MAX_ATTEMPTS = 5;
 /** Another request is probably still sending this invoice. */
 const CLAIM_MS = 2 * 60 * 1000;
