@@ -31,6 +31,15 @@ import { createClient } from "@/lib/supabase/client";
 import type { Profile } from "@/lib/supabase/types";
 import { useTheme } from "@/components/ThemeProvider";
 import { getTheme } from "@/lib/themes";
+import {
+  buildQuote,
+  formatRupees,
+  initialBillingDetails,
+  orderLines,
+  validateBillingDetails,
+  type BillingDetails,
+} from "@/lib/billing/gst";
+import { BillingFields, PriceBreakdown, scrollIntoViewOnMount } from "@/components/checkout-billing";
 
 import { useRouter } from "next/navigation";
 import { calculateProfileCompletion } from "@/lib/profile-completion";
@@ -91,6 +100,8 @@ export default function UpgradeToProModal({
     notes: "",
   });
 
+  const [billing, setBilling] = useState<BillingDetails>(() => initialBillingDetails(profile));
+
   // Step 3 / Pricing: Primary card quantity (1 included with base Pro, +₹500 per additional card)
   const [primaryCardQuantity, setPrimaryCardQuantity] = useState<number>(1);
 
@@ -147,6 +158,7 @@ export default function UpgradeToProModal({
         notes: "",
       });
       setSameAsProfile(true);
+      setBilling(initialBillingDetails(profile));
 
       // Initialize coupon from profile if explicitly present
       setAppliedCoupon(profile.referred_by_code || null);
@@ -167,7 +179,13 @@ export default function UpgradeToProModal({
     appliedCoupon || isPreApplied
       ? appliedDiscountAmount || parseDiscountFromCouponCode(appliedCoupon || profile.referred_by_code) || 500
       : 0;
-  const totalAmount = Math.max(0, basePrice + extraCost - couponDiscount);
+  const quote = buildQuote({
+    orderType: "pro_initial",
+    lines: orderLines.proInitial(basePrice, extraPrimaryCards, 500),
+    discount: couponDiscount,
+    outsideKarnataka: billing.outsideKarnataka,
+  });
+  const totalAmount = quote.total;
 
   const handleApplyCoupon = async () => {
     if (!couponInput.trim()) return;
@@ -302,6 +320,11 @@ export default function UpgradeToProModal({
       setErrorMsg("Please provide your delivery city and 6-digit PIN code for courier shipping.");
       return;
     }
+    const billingError = validateBillingDetails(billing);
+    if (billingError) {
+      setErrorMsg(billingError);
+      return;
+    }
     setErrorMsg(null);
     setStep(3);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -355,6 +378,7 @@ export default function UpgradeToProModal({
         body: JSON.stringify({
           orderType: "pro_initial",
           cardQuantity: primaryCardQuantity,
+          billing,
           designUrl: finalDesignUrl,
           designMode: designOption === "upload_card" ? "uploaded" : "team_assist",
           shippingAddress: shippingPayload,
@@ -533,7 +557,7 @@ export default function UpgradeToProModal({
         {/* Scrollable Form Body */}
         <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
           {errorMsg && (
-            <div className="flex items-center gap-2 p-3 rounded-[5px] bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs">
+            <div key={errorMsg} ref={scrollIntoViewOnMount} className="flex items-center gap-2 p-3 rounded-[5px] bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs">
               <AlertCircle size={15} className="shrink-0" />
               <span>{errorMsg}</span>
             </div>
@@ -952,6 +976,8 @@ export default function UpgradeToProModal({
                 </div>
               </div>
             </div>
+
+            <BillingFields value={billing} onChange={setBilling} disabled={loading} />
           </div>
         )}
 
@@ -1111,17 +1137,7 @@ export default function UpgradeToProModal({
                 </div>
               )}
 
-              <div className="flex items-center justify-between pt-1">
-                <div>
-                  <span className="font-headline font-bold text-sm text-[var(--foreground)] block">Total Due</span>
-                  <span className="text-[10px] text-[var(--muted-foreground)]">All-inclusive • Free doorstep delivery</span>
-                </div>
-                <div className="text-right">
-                  <span className="font-headline text-2xl font-extrabold text-[var(--foreground)]">
-                    ₹{totalAmount.toLocaleString("en-IN")}
-                  </span>
-                </div>
-              </div>
+              <PriceBreakdown quote={quote} />
             </div>
 
             <div className="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
@@ -1206,7 +1222,7 @@ export default function UpgradeToProModal({
                 ) : (
                   <>
                     <CreditCard size={15} />
-                    <span>Pay ₹{totalAmount.toLocaleString("en-IN")}</span>
+                    <span>Pay {formatRupees(totalAmount)}</span>
                   </>
                 )}
               </button>

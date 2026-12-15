@@ -419,11 +419,12 @@ export default function UserManualContent() {
               <tbody>
                 <tr><td>Free</td><td>₹0</td><td>Build and edit your profile, save other people&apos;s cards</td><td>No limit, but your public page is locked to visitors</td></tr>
                 <tr><td>Free Trial</td><td>₹0 with code <strong>ADI100</strong></td><td>Your public page goes live</td><td>100 days from approval</td></tr>
-                <tr><td>Pro</td><td>₹1,999 for 1 card</td><td>Live page, your own link, a custom NFC card with free doorstep delivery</td><td>1 year</td></tr>
+                <tr><td>Pro</td><td>₹1,999 for 1 card</td><td>Live page, your own link, a custom NFC card delivered to your door</td><td>1 year</td></tr>
                 <tr><td>Team cards</td><td>₹1,999 / ₹1,499 / ₹999 per card</td><td>One card and page per team member</td><td>Same end date as your Pro plan</td></tr>
               </tbody>
             </table>
           </div>
+          <p><strong>Delivery and GST.</strong> Prices are before tax. Every card order adds a flat ₹60 delivery charge, and 18% GST is added to every payment. Your tax invoice is emailed to you as a PDF after payment.</p>
           <p><strong>Volume pricing.</strong> The price per card depends on the total number of cards in your business (yours plus your team&apos;s): 1 to 4 cards ₹1,999 each, 5 to 24 cards ₹1,499 each, 25 or more ₹999 each.</p>
         </Sub>
 
@@ -447,7 +448,7 @@ export default function UserManualContent() {
             <Step>On <strong>Home</strong>, tap <strong>Upgrade to Pro</strong> (or <strong>Settings → Membership &amp; Plan</strong>).</Step>
             <Step title="Design">Upload your existing visiting card or artwork, or choose <strong>Enter Details for Card Design</strong> and our team designs it. Your details are filled in from your profile.</Step>
             <Step title="Shipping">Tick <strong>Same as address in profile</strong>, or enter where the card should be delivered.</Step>
-            <Step title="Review &amp; Pay">Check the summary and tap <strong>Pay ₹1,999 via Razorpay</strong>. Pay by UPI, card or net banking. Your plan starts straight away.</Step>
+            <Step title="Review &amp; Pay">Check the summary and tap <strong>Pay</strong>. Pay by UPI, card or net banking. Your plan starts straight away.</Step>
           </Steps>
           <Screens
             shots={[

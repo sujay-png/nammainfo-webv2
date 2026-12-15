@@ -347,6 +347,8 @@ const DesignerProductionJobCard: React.FC<{
       ? `Team Batch (${job.cardQuantity})`
       : job.jobType === "primary_addon"
       ? `Extra Primary (${job.cardQuantity})`
+      : job.jobType === "reprint"
+      ? `Extra Team (${job.cardQuantity})`
       : "Pro Card";
 
   return (

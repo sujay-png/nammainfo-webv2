@@ -1,6 +1,16 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    // Invoice PDFs: pdfkit loads its own files, and the fonts and logo are read
+    // from disk, so both must be shipped with the server function.
+    serverComponentsExternalPackages: ["pdfkit"],
+    outputFileTracingIncludes: {
+      "/api/admin/invoices/**": ["./src/lib/invoices/assets/**/*"],
+      "/api/payments/razorpay/**": ["./src/lib/invoices/assets/**/*"],
+      "/api/cron/**": ["./src/lib/invoices/assets/**/*"],
+    },
+  },
   images: {
     remotePatterns: [
       {

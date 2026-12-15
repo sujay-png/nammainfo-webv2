@@ -1,5 +1,7 @@
 export type OrderStatus = "under_review" | "on_work" | "card_designed" | "ready_to_dispatch" | "out_for_delivery" | "delivered" | "cancelled";
-export type OrderType = "pro_initial" | "team_addon" | "renewal";
+export type { OrderType } from "@/lib/billing/gst";
+import type { OrderType } from "@/lib/billing/gst";
+import type { InvoiceSummary } from "@/lib/invoices/service";
 export type DesignMode = "uploaded" | "team_assist";
 
 export interface CustomCardDetails {
@@ -44,6 +46,8 @@ export interface AdminOrder {
   cardDetails?: CustomCardDetails;
   razorpayOrderId: string | null;
   razorpayPaymentId: string | null;
+  /** Tax invoice, if one was issued (orders from before GST billing have none). */
+  invoice?: InvoiceSummary | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { getInvoiceSummaries } from "@/lib/invoices/service";
 
 export async function GET() {
   try {
@@ -35,7 +36,18 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ orders: orders || [] });
+    const invoices = await getInvoiceSummaries(supabase, (orders || []).map((o) => o.id));
+    return NextResponse.json({
+      orders: (orders || []).map((o) => {
+        const invoice = invoices.get(o.id);
+        return {
+          ...o,
+          invoice: invoice
+            ? { number: invoice.number, emailTo: invoice.emailTo, emailed: Boolean(invoice.emailedAt) }
+            : null,
+        };
+      }),
+    });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

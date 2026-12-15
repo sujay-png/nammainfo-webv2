@@ -12,6 +12,15 @@ import {
 } from "lucide-react";
 import type { Profile } from "@/lib/supabase/types";
 import { calculateRenewalCost } from "@/lib/pricing";
+import {
+  buildQuote,
+  formatRupees,
+  initialBillingDetails,
+  orderLines,
+  validateBillingDetails,
+  type BillingDetails,
+} from "@/lib/billing/gst";
+import { BillingFields, PriceBreakdown, scrollIntoViewOnMount } from "@/components/checkout-billing";
 import { useTheme } from "@/components/ThemeProvider";
 import { getTheme } from "@/lib/themes";
 
@@ -35,6 +44,7 @@ export default function RenewalModal({
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [billing, setBilling] = useState<BillingDetails>(() => initialBillingDetails(profile));
 
   if (!isOpen) return null;
 
@@ -42,8 +52,18 @@ export default function RenewalModal({
   const extraPhysicalPrimaryCards = Math.max(0, Number(profile.primary_card_count ?? 1) - 1);
   const totalCards = 1 + employeesCount;
   const cost = calculateRenewalCost(1, employeesCount);
+  const quote = buildQuote({
+    orderType: "renewal",
+    lines: orderLines.renewal(cost.totalCards, cost.unitPrice),
+    outsideKarnataka: billing.outsideKarnataka,
+  });
 
   const handleRenewalPayment = async () => {
+    const billingError = validateBillingDetails(billing);
+    if (billingError) {
+      setErrorMsg(billingError);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
 
@@ -56,10 +76,13 @@ export default function RenewalModal({
         body: JSON.stringify({
           orderType: "renewal",
           idempotencyKey,
+          billing,
           shippingAddress: {
-            fullName: profile.owner_name || "Company Owner",
+            fullName: profile.owner_name || "",
             phone: profile.phone || "",
-            street: profile.address || "Company Headquarters",
+            street: profile.address || "",
+            city: profile.city || "",
+            pincode: profile.pincode || "",
           },
         }),
       });
@@ -114,12 +137,7 @@ export default function RenewalModal({
             orderType: "renewal",
             cardQuantity: cardQuantity || totalCards,
             unitPrice: unitPrice || cost.unitPrice,
-            totalAmount: totalAmount || cost.totalAmount,
-            shippingAddress: {
-              fullName: profile.owner_name || "Company Owner",
-              phone: profile.phone || "",
-              street: profile.address || "Company Headquarters",
-            },
+            totalAmount: totalAmount || quote.total,
             idempotencyKey,
           });
         },
@@ -194,7 +212,7 @@ export default function RenewalModal({
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-[5px] bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs">
+            <div key={errorMsg} ref={scrollIntoViewOnMount} className="p-3 rounded-[5px] bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs">
               {errorMsg}
             </div>
           )}
@@ -248,25 +266,10 @@ export default function RenewalModal({
               </span>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <div>
-                <span className="font-headline font-bold text-sm text-[var(--foreground)] block">
-                  {isTrial ? "Total Pro Upgrade Due" : "Total Renewal Due"}
-                </span>
-                <span className="text-[10px] text-[var(--muted-foreground)]">
-                  {isTrial
-                    ? `All-inclusive 365-day Pro coverage for ${totalCards} cards`
-                    : `All-inclusive 365-day extension for ${totalCards} cards`}
-                </span>
-              </div>
-              <div className="text-right">
-                <span className="font-headline text-2xl font-extrabold text-[var(--foreground)]">
-                  ₹{cost.totalAmount.toLocaleString("en-IN")}
-                </span>
-              </div>
-            </div>
+            <PriceBreakdown quote={quote} totalLabel={isTrial ? "Total Pro Upgrade Due" : "Total Renewal Due"} />
           </div>
 
+          <BillingFields value={billing} onChange={setBilling} disabled={loading} />
 
           <div className="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
             <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
@@ -289,8 +292,8 @@ export default function RenewalModal({
                 <CreditCard size={15} />
                 <span>
                   {isTrial
-                    ? `Upgrade to Pro (₹${cost.totalAmount.toLocaleString("en-IN")})`
-                    : `Pay ₹${cost.totalAmount.toLocaleString("en-IN")}`}
+                    ? `Upgrade to Pro (${formatRupees(quote.total)})`
+                    : `Pay ${formatRupees(quote.total)}`}
                 </span>
               </>
             )}
