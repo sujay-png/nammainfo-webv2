@@ -1,3 +1,4 @@
+import { externalUrl } from "@/lib/utils";
 import { Download, MapPin } from "lucide-react";
 import CardPreview from "@/features/public-profile/components/card-preview";
 import ContactButtons from "@/features/public-profile/components/contact-buttons";
@@ -44,7 +45,7 @@ export default function CardPageView({
 
       {profile.website && (
         <a
-          href={profile.website}
+          href={externalUrl(profile.website)}
           target="_blank"
           rel="noopener noreferrer"
           className="flex items-center justify-center gap-1.5 text-xs text-ink-700/70 underline-offset-4 hover:underline"

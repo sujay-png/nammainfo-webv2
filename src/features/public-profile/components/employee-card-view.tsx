@@ -4,7 +4,7 @@ import Link from "next/link";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 import Image from "next/image";
 import type { Profile, Employee } from "@/supabase/database-types";
-import { initials } from "@/lib/utils";
+import { initials, externalUrl } from "@/lib/utils";
 import {
   Download,
   Phone,
@@ -187,7 +187,7 @@ export default function EmployeeCardView({
                 <Globe size={16} className="mt-0.5 shrink-0 text-ink-400" />
                 <div>
                   <a
-                    href={owner.website}
+                    href={externalUrl(owner.website)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-ink-800 underline decoration-ink-200 underline-offset-2 hover:decoration-ink-400"

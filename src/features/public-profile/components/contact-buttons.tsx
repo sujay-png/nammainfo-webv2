@@ -1,5 +1,6 @@
 "use client";
 
+import { externalUrl } from "@/lib/utils";
 import { Phone, Mail, Globe, Share2 } from "lucide-react";
 import type { Profile } from "@/supabase/database-types";
 import { cardUniversalLink } from "@/lib/deeplink";
@@ -60,7 +61,7 @@ export default function ContactButtons({
       )}
       {profile.website && (
         <Action
-          href={profile.website}
+          href={externalUrl(profile.website)}
           label="Website"
           icon={<Globe size={18} />}
         />

@@ -49,6 +49,19 @@ export function slugify(text: string): string {
  *   3. A raw Place ID (ChIJ…) → directions to that place
  *   4. An older plain Maps link stored in google_place_id (not a review link)
  */
+/**
+ * A link typed by a user ("creativediesel.in", "www.x.com") as a full
+ * external URL. Without the https:// the browser treats it as a page on
+ * our own site (e.g. /dashboard/creativediesel.in → 404).
+ */
+export function externalUrl(url: string | null | undefined): string {
+  const u = (url ?? "").trim();
+  if (!u) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return u; // https:, http:, mailto:, tel: …
+  if (u.startsWith("//")) return `https:${u}`;
+  return `https://${u.replace(/^\/+/, "")}`;
+}
+
 export function directionsUrl(p: {
   maps_url?: string | null;
   address?: string | null;
