@@ -10,7 +10,7 @@ import { createClient } from "@/supabase/client";
 import { getCurrentUser } from "@/supabase/current-user";
 import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 import type { Profile, Review } from "@/supabase/database-types";
-import { initials } from "@/lib/utils";
+import { initials, externalUrl } from "@/lib/utils";
 import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
 import TestimonialsEditor from "@/features/testimonials/components/testimonials-editor";
 import ClientsEditor from "@/features/clients/components/clients-editor";
@@ -641,7 +641,7 @@ function OwnerProfilePage() {
         )}
         {profile.website && (
           <a
-            href={profile.website}
+            href={externalUrl(profile.website)}
             target="_blank"
             rel="noopener noreferrer"
             className="flex flex-col items-center gap-1 rounded-2xl border border-ink-100 bg-white p-3 transition hover:shadow-card"

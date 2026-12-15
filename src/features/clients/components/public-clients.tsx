@@ -1,3 +1,4 @@
+import { externalUrl } from "@/lib/utils";
 import { ArrowUpRight } from "lucide-react";
 import type { ClientItem } from "../types";
 
@@ -33,7 +34,7 @@ export default function PublicClients({ items }: { items: ClientItem[] }) {
           <li key={c.id}>
             {c.website ? (
               <a
-                href={c.website}
+                href={externalUrl(c.website)}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
                 className={`${cls} transition active:scale-[0.98] hover:border-[var(--foreground)]/30`}
