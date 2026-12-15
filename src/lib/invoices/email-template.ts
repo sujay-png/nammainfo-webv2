@@ -27,6 +27,7 @@ function formatDay(iso: string): string {
 
 interface Copy {
   heading: string;
+  /** A line break starts a new line in the email. */
   intro: string;
   periodTitle: string;
   button: { label: string; url: string };
@@ -51,7 +52,7 @@ function copyFor(data: InvoiceData): Copy {
       return {
         heading: "Your nammainfo.in membership is active",
         intro:
-          "Thank you for choosing nammainfo.in. We have received your payment and will now prepare your NFC card. Your tax invoice is attached.",
+          "Thank you for choosing nammainfo.in\nWe have received your payment and will now prepare your NFC card. Your tax invoice is attached.",
         periodTitle: "Your plan",
         button: orders,
       };
@@ -60,7 +61,7 @@ function copyFor(data: InvoiceData): Copy {
         return {
           heading: "Your nammainfo.in membership is active",
           intro:
-            "Thank you for choosing nammainfo.in. We have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
+            "Thank you for choosing nammainfo.in\nWe have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
           periodTitle: "Your plan",
           button: home,
         };
@@ -70,7 +71,7 @@ function copyFor(data: InvoiceData): Copy {
           ? `Your nammainfo.in membership is active until ${formatDay(data.planPeriod.to)}`
           : "Your nammainfo.in membership is confirmed",
         intro:
-          "Thank you for staying with nammainfo.in. We have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
+          "Thank you for staying with nammainfo.in\nWe have received your payment, and your card and public page stay live without a break. Your tax invoice is attached.",
         periodTitle: "This payment covers",
         button: home,
       };
@@ -78,7 +79,7 @@ function copyFor(data: InvoiceData): Copy {
       return {
         heading: "Your team cards are confirmed",
         intro:
-          "Thank you for your order. Add your team members or branches from your dashboard, and we will prepare their cards. Your tax invoice is attached.",
+          "Thank you for your order\nAdd your team members or branches from your dashboard, and we will prepare their cards. Your tax invoice is attached.",
         periodTitle: "Your plan (team cards follow the same dates)",
         button: { label: "Add team members", url: `${SITE}/dashboard/team` },
       };
@@ -86,7 +87,7 @@ function copyFor(data: InvoiceData): Copy {
       return {
         heading: "Your card order is confirmed",
         intro:
-          "Thank you for your order. We have received your payment and will now prepare your additional cards. Your tax invoice is attached.",
+          "Thank you for your order\nWe have received your payment and will now prepare your additional cards. Your tax invoice is attached.",
         periodTitle: "Your plan",
         button: orders,
       };
@@ -219,7 +220,7 @@ export function buildInvoiceEmail(invoice: InvoiceRecord): { subject: string; ht
               </h1>
 
               <p style="margin:0 0 12px 0; font-size:15px; line-height:24px; color:#404040;">Hello ${escapeHtml(name)},</p>
-              <p style="margin:0 0 24px 0; font-size:15px; line-height:24px; color:#404040;">${escapeHtml(copy.intro)}</p>
+              <p style="margin:0 0 24px 0; font-size:15px; line-height:24px; color:#404040;">${escapeHtml(copy.intro).replace(/\n/g, "<br>")}</p>
 
               ${period}
 
