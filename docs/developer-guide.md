@@ -144,6 +144,8 @@ npm run build        # what Vercel runs; must pass before you push
 | `RAZORPAY_KEY_ID` / `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Checkout | Yes (key id only) |
 | `RAZORPAY_KEY_SECRET` | Payment signature check, fetching orders | **No** |
 | `RAZORPAY_WEBHOOK_SECRET` | Webhook signature check; without it the webhook refuses all calls | **No** |
+| `RESEND_API_KEY` | Emailing tax invoices from `billing@nammainfo.in` (`src/lib/invoices/email.ts`); `nammainfo.in` must be a verified domain in Resend | **No** |
+| `CRON_SECRET` | Lets Vercel Cron call `/api/cron/*`; without it, failed invoice emails are not retried | **No** |
 | `NEXT_PUBLIC_PLAY_STORE_URL`, `NEXT_PUBLIC_APP_STORE_URL`, `NEXT_PUBLIC_APP_SCHEME`, `NEXT_PUBLIC_APP_IS_LIVE` | "Get the app" banner on public pages; shows *Continue on Web* until `APP_IS_LIVE=true` | Yes |
 
 The admin console validates these at build time with zod (`src/admin/shared/config/env.ts`), so a missing or too-short key fails the build early.

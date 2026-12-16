@@ -14,6 +14,7 @@ import {
   Eye,
   Truck,
 } from "lucide-react";
+import { formatRupees, orderTypeLabel } from "@/lib/billing/gst";
 import type { AdminOrder, OrderStatus } from "@/admin/entities/order/model/types";
 
 interface OrdersTableProps {
@@ -182,14 +183,10 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
                   <td className="px-4 py-3.5 whitespace-nowrap">
                     <div>
                       <p className="font-semibold text-[var(--foreground)]">
-                        {order.orderType === "pro_initial"
-                          ? "Pro Smart Card"
-                          : order.orderType === "team_addon"
-                          ? `Team Cards (${order.cardQuantity})`
-                          : "Membership Renewal"}
+                        {orderTypeLabel(order.orderType, order.cardQuantity)}
                       </p>
                       <p className="font-mono text-[11px] font-bold text-[var(--foreground)] mt-0.5">
-                        ₹{Number(order.totalAmount).toLocaleString("en-IN")}
+                        {formatRupees(Number(order.totalAmount))}
                       </p>
                     </div>
                   </td>
@@ -324,12 +321,10 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
 
               <div className="flex items-center justify-between text-xs pt-1 border-t border-[var(--border)]/50">
                 <span className="text-[var(--muted-foreground)]">
-                  {order.orderType === "pro_initial"
-                    ? "Pro Card"
-                    : `Team Cards (${order.cardQuantity})`}
+                  {orderTypeLabel(order.orderType, order.cardQuantity)}
                 </span>
                 <span className="font-mono font-bold text-[var(--foreground)]">
-                  ₹{Number(order.totalAmount).toLocaleString("en-IN")}
+                  {formatRupees(Number(order.totalAmount))}
                 </span>
               </div>
 

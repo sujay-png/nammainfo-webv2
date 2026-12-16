@@ -160,11 +160,13 @@ export async function createFulfillmentJobForOrder(
   params: {
     profileId: string;
     orderId: string;
-    orderType: "pro_initial" | "team_addon" | "primary_card_addon";
+    orderType: "pro_initial" | "team_addon" | "primary_card_addon" | "team_card_addon";
     cardQuantity: number;
     designUrl?: string | null;
     designMode?: string | null;
     shippingAddress?: Record<string, unknown> | null;
+    /** For team_card_addon: how many extra cards to print for each team member. */
+    teamItems?: { employeeId: string; name: string; quantity: number }[];
   }
 ): Promise<string | null> {
   try {
@@ -173,6 +175,8 @@ export async function createFulfillmentJobForOrder(
         ? "team_addon"
         : params.orderType === "primary_card_addon"
         ? "primary_addon"
+        : params.orderType === "team_card_addon"
+        ? "reprint"
         : "pro_initial";
 
     const shipping = (params.shippingAddress || {}) as Record<string, any>;
@@ -240,6 +244,16 @@ export async function createFulfillmentJobForOrder(
       });
     }
 
+    if (jobType === "reprint" && params.teamItems?.length) {
+      await addTeamReprintItems(admin, {
+        jobId: job.id,
+        profileId: params.profileId,
+        ownerSlug,
+        companyTemplate: effectiveTemplate,
+        teamItems: params.teamItems,
+      });
+    }
+
     await admin.from("fulfillment_events").insert({
       job_id: job.id,
       actor_role: "customer",
@@ -254,6 +268,55 @@ export async function createFulfillmentJobForOrder(
     console.warn("[Fulfillment] createFulfillmentJobForOrder skipped:", err);
     return null;
   }
+}
+
+/** One print item per team member, with the number of copies in the name the designer sees. */
+async function addTeamReprintItems(
+  admin: SupabaseClient,
+  params: {
+    jobId: string;
+    profileId: string;
+    ownerSlug: string;
+    companyTemplate: string | null;
+    teamItems: { employeeId: string; name: string; quantity: number }[];
+  }
+): Promise<void> {
+  const [employeesRes, branchesRes] = await Promise.all([
+    admin.from("employees").select("*").eq("owner_id", params.profileId),
+    admin.from("branches").select("id, slug").eq("owner_id", params.profileId),
+  ]);
+  const employees = new Map<string, any>((employeesRes.data || []).map((e: any) => [e.id, e]));
+  const branchSlugs = new Map<string, string>((branchesRes.data || []).map((b: any) => [b.id, b.slug]));
+
+  const items = params.teamItems.map(({ employeeId, name, quantity }) => {
+    const emp = employees.get(employeeId);
+    const copies = `${quantity} ${quantity === 1 ? "card" : "cards"}`;
+    const branchSlug = emp?.branch_id ? branchSlugs.get(emp.branch_id) : null;
+    const slug = emp?.slug || employeeId;
+    const designMode =
+      emp?.card_design_mode || (params.companyTemplate ? "company_template" : "team_assist");
+    return {
+      job_id: params.jobId,
+      profile_id: params.profileId,
+      target_type: "employee",
+      employee_id: emp ? employeeId : null,
+      display_name: `${emp?.name || name} (${copies})`,
+      designation: emp?.designation || "Team Member",
+      phone: emp?.phone || null,
+      photo_url: emp?.avatar_url || null,
+      public_card_url: buildPublicCardUrl(params.ownerSlug, branchSlug ? `${branchSlug}/${slug}` : slug),
+      design_mode: designMode,
+      design_file_url:
+        designMode === "custom_upload"
+          ? emp?.card_design_url || null
+          : designMode === "company_template"
+          ? params.companyTemplate
+          : null,
+      design_notes: [`Extra copies: print ${copies}.`, emp?.card_design_notes].filter(Boolean).join(" "),
+    };
+  });
+  const { error } = await admin.from("fulfillment_job_items").insert(items);
+  if (error) console.error("[Fulfillment] Could not add team reprint items:", error.message);
 }
 
 /**

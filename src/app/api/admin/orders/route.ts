@@ -4,6 +4,7 @@ import type { OrderStatus, OrderType, DesignMode, AdminOrder, OrderStats } from 
 import { legacyOrderStatusToStage, stageToLegacyOrderStatus } from "@/lib/fulfillment/state-machine";
 import { transitionFulfillmentJobStage } from "@/lib/fulfillment/service";
 import { fetchAllRows } from "@/lib/supabase/fetch-all-rows";
+import { getInvoiceSummaries } from "@/lib/invoices/service";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +67,7 @@ export async function GET(request: Request) {
     const profileMap = new Map<string, any>();
     const jobByOrderId = new Map<string, any>();
 
-    const [profilesRes, jobsRes] = await Promise.all([
+    const [profilesRes, jobsRes, invoices] = await Promise.all([
       profileIds.length > 0
         ? supabase
             .from("profiles")
@@ -81,6 +82,7 @@ export async function GET(request: Request) {
               .in("order_id", orderIds)
           ).catch(() => ({ data: [] as any[], error: null }))
         : Promise.resolve({ data: [], error: null }),
+      getInvoiceSummaries(supabase, orderIds),
     ]);
 
     if (!profilesRes.error && profilesRes.data) {
@@ -129,6 +131,7 @@ export async function GET(request: Request) {
         cardDetails: shipping.cardDetails || undefined,
         razorpayOrderId: o.razorpay_order_id || null,
         razorpayPaymentId: o.razorpay_payment_id || null,
+        invoice: invoices.get(o.id) ?? null,
         createdAt: o.created_at,
         updatedAt: o.updated_at || o.created_at,
       };

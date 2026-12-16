@@ -35,7 +35,7 @@ import {
 import UpgradeToProModal from "@/components/UpgradeToProModal";
 import { AffiliateProgramSettings } from "@/features/affiliate/components/AffiliateProgramSettings";
 import RenewalModal from "@/components/RenewalModal";
-import BuyPrimaryCardsModal from "@/components/BuyPrimaryCardsModal";
+import BuyExtraCardsModal from "@/components/BuyExtraCardsModal";
 import { getMembership } from "@/lib/membership";
 import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 
@@ -48,7 +48,7 @@ function OwnerSettingsPage() {
   const [showThemes, setShowThemes] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showRenewalModal, setShowRenewalModal] = useState(false);
-  const [showBuyPrimaryModal, setShowBuyPrimaryModal] = useState(false);
+  const [extraCardsFor, setExtraCardsFor] = useState<"primary" | "team" | null>(null);
   const [teamCount, setTeamCount] = useState(0);
   const [runningAsApp, setRunningAsApp] = useState(true);
   useEffect(() => setRunningAsApp(isRunningAsApp()), []);
@@ -121,6 +121,18 @@ function OwnerSettingsPage() {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileLoading, ctxUser?.id]);
+
+  /** Extra cards need a paid plan or trial; everyone else sees the upgrade screen. */
+  function openExtraCards(cardType: "primary" | "team") {
+    const isMember = Boolean(
+      profile?.subscription_plan === "pro" ||
+      profile?.subscription_plan === "lifetime" ||
+      profile?.subscription_plan === "trial" ||
+      profile?.is_member
+    );
+    if (isMember) setExtraCardsFor(cardType);
+    else setShowUpgradeModal(true);
+  }
 
   async function handleThemeSelect(slug: string) {
     setSaving(true);
@@ -247,21 +259,15 @@ function OwnerSettingsPage() {
         <SettingsItem
           icon={<CreditCard size={18} />}
           label="Buy Additional Primary Card"
-          sublabel="Order extra physical NFC cards for your primary profile (₹500/card)"
+          sublabel="Order extra physical NFC cards for your primary profile (₹500/card + delivery & GST)"
           badge={profile ? `${profile.primary_card_count || 1} active` : ""}
-          onClick={() => {
-            const isMember = Boolean(
-              profile?.subscription_plan === "pro" ||
-              profile?.subscription_plan === "lifetime" ||
-              profile?.subscription_plan === "trial" ||
-              profile?.is_member
-            );
-            if (isMember) {
-              setShowBuyPrimaryModal(true);
-            } else {
-              setShowUpgradeModal(true);
-            }
-          }}
+          onClick={() => openExtraCards("primary")}
+        />
+        <SettingsItem
+          icon={<Users size={18} />}
+          label="Buy Additional Team Card"
+          sublabel="Order extra physical NFC cards for your team members (₹500/card + delivery & GST)"
+          onClick={() => openExtraCards("team")}
         />
       </div>
 
@@ -440,14 +446,15 @@ function OwnerSettingsPage() {
         />
       )}
 
-      {/* Buy Additional Primary NFC Cards Modal */}
+      {/* Extra copies of the primary card or of team members' cards */}
       {profile && (
-        <BuyPrimaryCardsModal
-          isOpen={showBuyPrimaryModal}
-          onClose={() => setShowBuyPrimaryModal(false)}
+        <BuyExtraCardsModal
+          cardType={extraCardsFor ?? "primary"}
+          isOpen={extraCardsFor !== null}
+          onClose={() => setExtraCardsFor(null)}
           profile={profile}
           onSuccess={() => {
-            setShowBuyPrimaryModal(false);
+            setExtraCardsFor(null);
             window.location.reload();
           }}
         />

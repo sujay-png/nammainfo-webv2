@@ -3,6 +3,10 @@ import { getRazorpayClient } from "@/lib/razorpay";
 import { revalidatePath } from "next/cache";
 import { createFulfillmentJobForOrder, createStaffNotification } from "@/lib/fulfillment/service";
 import { getCouponRewardAmount, parseDiscountFromCouponCode } from "@/lib/coupons/tiers";
+import { ORDER_TYPES, type OrderType } from "@/lib/billing/gst";
+import { ensureInvoice } from "@/lib/invoices/service";
+import { emailInvoiceForOrder } from "@/lib/invoices/email";
+import { waitUntil } from "@vercel/functions";
 
 /**
  * Applies a successful Razorpay payment to the customer's account.
@@ -19,8 +23,6 @@ import { getCouponRewardAmount, parseDiscountFromCouponCode } from "@/lib/coupon
  * - Profile and team updates use the service-role client, because
  *   customers can no longer change plan fields themselves.
  */
-
-export type OrderType = "pro_initial" | "team_addon" | "renewal" | "primary_card_addon";
 
 export interface FulfillInput {
   razorpayOrderId: string;
@@ -39,7 +41,6 @@ export type FulfillResult =
   | { ok: false; status: number; error: string };
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-const ORDER_TYPES: OrderType[] = ["pro_initial", "team_addon", "renewal", "primary_card_addon"];
 
 export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult> {
   const razorpay = getRazorpayClient();
@@ -60,6 +61,8 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
     .eq("razorpay_payment_id", input.razorpayPaymentId)
     .maybeSingle();
   if (existing) {
+    await ensureInvoice(admin, existing.id);
+    waitUntil(emailInvoiceForOrder(admin, existing.id));
     return { ok: true, orderId: existing.id, alreadyApplied: true, orderType: existing.order_type };
   }
 
@@ -91,6 +94,18 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
   const cardQuantity = Math.max(1, Number(notes.cardQuantity ?? 1));
   const unitPrice = Number(notes.unitPrice ?? totalAmount / cardQuantity);
 
+  // Delivery address, artwork and chosen team members, saved when checkout opened.
+  // The webhook has no browser to send them. Missing only for older checkouts.
+  const { data: checkout, error: checkoutErr } = await admin
+    .from("payment_checkouts")
+    .select("shipping_address, design_url, design_mode, team_items")
+    .eq("razorpay_order_id", input.razorpayOrderId)
+    .maybeSingle();
+  if (checkoutErr) console.error("[payments] could not load the checkout:", checkoutErr.message);
+  const shippingAddress = checkout?.shipping_address ?? input.shippingAddress ?? {};
+  const designUrl = checkout?.design_url ?? input.designUrl ?? null;
+  const designMode = checkout?.design_mode ?? input.designMode;
+
   // 3. Record the order (once). The unique payment id stops double-applying
   //    if two calls race each other.
   const { data: order, error: orderErr } = await admin
@@ -102,9 +117,9 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
       unit_price: unitPrice,
       total_amount: totalAmount,
       status: "under_review",
-      design_url: input.designUrl ?? null,
-      design_mode: input.designMode === "uploaded" ? "uploaded" : "team_assist",
-      shipping_address: input.shippingAddress ?? {},
+      design_url: designUrl,
+      design_mode: designMode === "uploaded" ? "uploaded" : "team_assist",
+      shipping_address: shippingAddress,
       razorpay_order_id: input.razorpayOrderId,
       razorpay_payment_id: input.razorpayPaymentId,
       idempotency_key: input.idempotencyKey || null,
@@ -128,12 +143,17 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
   const now = new Date();
   const { data: profile } = await admin
     .from("profiles")
-    .select("membership_expires_at, purchased_id_count, primary_card_count, slug, username")
+    .select("subscription_plan, membership_expires_at, purchased_id_count, primary_card_count, slug, username")
     .eq("id", userId)
     .single();
 
+  // Unused free trial days are never lost: the paid year starts when the trial would have ended.
+  const wasTrial = profile?.subscription_plan === "trial";
+  const currentExpiry = profile?.membership_expires_at ? new Date(profile.membership_expires_at).getTime() : 0;
+
   if (orderType === "pro_initial") {
-    const expires = new Date(now.getTime() + YEAR_MS).toISOString();
+    const yearStart = wasTrial ? Math.max(now.getTime(), currentExpiry) : now.getTime();
+    const expires = new Date(yearStart + YEAR_MS).toISOString();
     const [{ count: empCount }, { count: branchCount }, { data: addonOrders }] = await Promise.all([
       admin.from("employees").select("id", { count: "exact", head: true }).eq("owner_id", userId),
       admin.from("branches").select("id", { count: "exact", head: true }).eq("owner_id", userId),
@@ -162,15 +182,16 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
       .update({ is_premium: true, subscription_expires_at: expires, subscription_started_at: now.toISOString() })
       .eq("owner_id", userId);
   } else if (orderType === "renewal") {
-    const current = profile?.membership_expires_at ? new Date(profile.membership_expires_at).getTime() : 0;
-    const expires = new Date(Math.max(now.getTime(), current) + YEAR_MS).toISOString();
+    const expires = new Date(Math.max(now.getTime(), currentExpiry) + YEAR_MS).toISOString();
+    // First payment after a free trial: the paid plan starts today.
+    const started = wasTrial ? { subscription_started_at: now.toISOString() } : {};
     await admin
       .from("profiles")
-      .update({ membership_expires_at: expires, is_member: true, subscription_plan: "pro", status: "active" })
+      .update({ membership_expires_at: expires, is_member: true, subscription_plan: "pro", status: "active", ...started })
       .eq("id", userId);
     await admin
       .from("employees")
-      .update({ is_premium: true, subscription_expires_at: expires })
+      .update({ is_premium: true, subscription_expires_at: expires, ...started })
       .eq("owner_id", userId);
   } else if (orderType === "team_addon") {
     await admin
@@ -184,6 +205,10 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
       .update({ primary_card_count: currentPrimary + cardQuantity })
       .eq("id", userId);
   }
+
+  await ensureInvoice(admin, order.id);
+  // In the background, so the customer is not kept waiting for the email.
+  waitUntil(emailInvoiceForOrder(admin, order.id));
 
   // 5. Handle Campaign Referral conversion & rewards
   try {
@@ -291,15 +316,16 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
       .maybeSingle();
     const bizName = paidProfile?.business_name || paidProfile?.owner_name || "Customer";
 
-    if (orderType === "pro_initial" || orderType === "team_addon" || orderType === "primary_card_addon") {
+    if (orderType === "pro_initial" || orderType === "team_addon" || orderType === "primary_card_addon" || orderType === "team_card_addon") {
       await createFulfillmentJobForOrder(admin, {
         profileId: userId,
         orderId: order.id,
         orderType,
         cardQuantity,
-        designUrl: input.designUrl,
-        designMode: input.designMode,
-        shippingAddress: input.shippingAddress,
+        designUrl,
+        designMode,
+        shippingAddress,
+        teamItems: checkout?.team_items ?? [],
       });
     }
 
@@ -310,6 +336,8 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
         ? `Team Card Slots (+${cardQuantity})`
         : orderType === "primary_card_addon"
         ? `Extra Primary Card (+${cardQuantity})`
+        : orderType === "team_card_addon"
+        ? `Extra Team Member Cards (+${cardQuantity})`
         : "Annual Subscription Renewal";
 
     await createStaffNotification(admin, {

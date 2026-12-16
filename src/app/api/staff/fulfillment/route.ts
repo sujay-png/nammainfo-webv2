@@ -69,6 +69,8 @@ export async function GET(request: Request) {
                 ? "team_addon"
                 : o.order_type === "primary_card_addon"
                 ? "primary_addon"
+                : o.order_type === "team_card_addon"
+                ? "reprint"
                 : "pro_initial",
             stage,
             cardQuantity: Number(o.card_quantity || 1),

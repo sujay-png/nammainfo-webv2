@@ -42,6 +42,7 @@ import type {
   SubscriptionPlanType,
 } from "@/admin/entities/company/model/types";
 import { CompanyQrCardRow } from "./CompanyQrCardRow";
+import { CompanyInvoices } from "./CompanyInvoices";
 import { buildPublicCardUrl } from "@/admin/shared/lib/card-urls";
 import {
   applyMilestoneWithAttribution,
@@ -1384,6 +1385,8 @@ Eagerly waiting for your response.`;
                   </Button>
                 </div>
               </div>
+
+              {company && <CompanyInvoices companyId={company.id} />}
             </div>
           )}
 

@@ -23,6 +23,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { Modal } from "@/admin/shared/ui/Modal";
+import { formatRupees, orderTypeLabel } from "@/lib/billing/gst";
+import { InvoicePanel } from "@/admin/shared/ui/InvoicePanel";
 import type { AdminOrder, OrderStatus } from "@/admin/entities/order/model/types";
 
 interface OrderDetailModalProps {
@@ -274,11 +276,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-[var(--muted-foreground)]">Order Type</span>
                 <span className="font-semibold text-[var(--foreground)]">
-                  {order.orderType === "pro_initial"
-                    ? "Custom NFC Smart Card"
-                    : order.orderType === "team_addon"
-                    ? `Team Member Cards (${order.cardQuantity} Cards)`
-                    : "Membership Renewal"}
+                  {orderTypeLabel(order.orderType, order.cardQuantity)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -290,10 +288,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               <div className="flex items-center justify-between pt-1 border-t border-[var(--border)]">
                 <span className="font-semibold text-[var(--foreground)]">Total Amount Paid</span>
                 <span className="font-mono text-base font-bold text-[var(--foreground)]">
-                  ₹{Number(order.totalAmount).toLocaleString("en-IN")}
+                  {formatRupees(Number(order.totalAmount))}
                 </span>
               </div>
             </div>
+
+            {order.invoice && <InvoicePanel key={order.invoice.id} invoice={order.invoice} />}
 
             {/* Razorpay IDs */}
             <div className="space-y-1 pt-2 border-t border-[var(--border)] font-mono text-[11px] text-[var(--muted-foreground)]">

@@ -17,6 +17,15 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import type { Profile } from "@/lib/supabase/types";
 import { calculateTeamAddonCost } from "@/lib/pricing";
+import {
+  buildQuote,
+  formatRupees,
+  initialBillingDetails,
+  orderLines,
+  validateBillingDetails,
+  type BillingDetails,
+} from "@/lib/billing/gst";
+import { BillingFields, PriceBreakdown, scrollIntoViewOnMount } from "@/components/checkout-billing";
 import { getCoTerminationWarning } from "@/lib/fulfillment/state-machine";
 import { useTheme } from "@/components/ThemeProvider";
 import { getTheme } from "@/lib/themes";
@@ -59,6 +68,7 @@ export default function BuyTeamCardsModal({
 
   // Last-100-Days Co-Termination Validity Acknowledgment
   const [ackCoTerm, setAckCoTerm] = useState<boolean>(false);
+  const [billing, setBilling] = useState<BillingDetails>(() => initialBillingDetails(profile));
 
   useEffect(() => {
     if (isOpen) {
@@ -68,13 +78,19 @@ export default function BuyTeamCardsModal({
       setExistingTemplateUrl(profile.default_card_template_url || null);
       setDesignNotes(profile.default_card_design_notes || "");
       setAckCoTerm(false);
+      setBilling(initialBillingDetails(profile));
     }
-  }, [isOpen, profile.default_card_template_url, profile.default_card_design_notes]);
+  }, [isOpen, profile.default_card_template_url, profile.default_card_design_notes, profile.gst_number, profile.email]);
 
   if (!isOpen) return null;
 
   const currentTotal = 1 + currentTeamCount;
   const cost = calculateTeamAddonCost(currentTotal, quantity);
+  const quote = buildQuote({
+    orderType: "team_addon",
+    lines: orderLines.teamSlots(quantity, cost.unitPrice),
+    outsideKarnataka: billing.outsideKarnataka,
+  });
   const validityWarning = getCoTerminationWarning(
     profile.membership_expires_at,
     profile.subscription_plan
@@ -106,6 +122,11 @@ export default function BuyTeamCardsModal({
       );
       return;
     }
+    const billingError = validateBillingDetails(billing);
+    if (billingError) {
+      setErrorMsg(billingError);
+      return;
+    }
 
     setLoading(true);
     setErrorMsg(null);
@@ -118,9 +139,11 @@ export default function BuyTeamCardsModal({
 
       const idempotencyKey = `team_${profile.id}_${Date.now()}`;
       const shippingPayload = {
-        fullName: profile.owner_name || "Company Owner",
+        fullName: profile.owner_name || "",
         phone: profile.phone || "",
-        street: profile.address || "Company Headquarters",
+        street: profile.address || "",
+        city: profile.city || "",
+        pincode: profile.pincode || "",
         cardDetails: {
           mode: designChoice === "upload_template" && resolvedTemplateUrl ? "uploaded_card" : "custom_details",
           fileUrl: resolvedTemplateUrl || null,
@@ -134,6 +157,7 @@ export default function BuyTeamCardsModal({
         body: JSON.stringify({
           orderType: "team_addon",
           cardQuantity: quantity,
+          billing,
           idempotencyKey,
           designUrl: resolvedTemplateUrl,
           designMode: resolvedTemplateUrl ? "uploaded" : "team_assist",
@@ -188,7 +212,7 @@ export default function BuyTeamCardsModal({
             orderType: "team_addon",
             cardQuantity: cardQuantity || quantity,
             unitPrice: unitPrice || cost.unitPrice,
-            totalAmount: totalAmount || cost.totalAmount,
+            totalAmount: totalAmount || quote.total,
             designUrl: resolvedTemplateUrl,
             designMode: resolvedTemplateUrl ? "uploaded" : "team_assist",
             shippingAddress: shippingPayload,
@@ -262,7 +286,7 @@ export default function BuyTeamCardsModal({
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-[5px] bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs">
+            <div key={errorMsg} ref={scrollIntoViewOnMount} className="p-3 rounded-[5px] bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs">
               {errorMsg}
             </div>
           )}
@@ -440,6 +464,8 @@ export default function BuyTeamCardsModal({
             </div>
           </div>
 
+          <BillingFields value={billing} onChange={setBilling} disabled={loading} />
+
           {/* Pricing Breakdown Card */}
           <div className="rounded-[5px] border border-[var(--border)] bg-[var(--accent)]/30 p-4 space-y-2.5 text-xs">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
@@ -470,17 +496,7 @@ export default function BuyTeamCardsModal({
               </span>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <span className="font-semibold text-sm text-[var(--foreground)]">Total to Pay Now</span>
-              <div className="text-right">
-                <span className="font-headline text-2xl font-bold text-[var(--foreground)]">
-                  ₹{cost.totalAmount.toLocaleString("en-IN")}
-                </span>
-                <p className="font-mono text-[10px] text-[var(--muted-foreground)]">
-                  {quantity} × ₹{cost.unitPrice}
-                </p>
-              </div>
-            </div>
+            <PriceBreakdown quote={quote} totalLabel="Total to Pay Now" />
           </div>
 
           {/* Checkout Button */}
@@ -497,7 +513,7 @@ export default function BuyTeamCardsModal({
             ) : (
               <>
                 <CreditCard size={15} />
-                <span>Pay ₹{cost.totalAmount.toLocaleString("en-IN")}</span>
+                <span>Pay {formatRupees(quote.total)}</span>
               </>
             )}
           </button>

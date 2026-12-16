@@ -15,14 +15,16 @@ import {
   Upload,
   RefreshCw,
   Truck,
+  FileText,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { formatRupees, orderTypeLabel, type OrderType } from "@/lib/billing/gst";
 
 interface OrderItem {
   id: string;
-  order_type: "pro_initial" | "team_addon" | "renewal";
+  order_type: OrderType;
   card_quantity: number;
   unit_price: number;
   total_amount: number;
@@ -38,6 +40,7 @@ interface OrderItem {
     pincode?: string;
   };
   razorpay_payment_id: string | null;
+  invoice?: { number: string; emailTo: string | null; emailed: boolean } | null;
   created_at: string;
   updated_at?: string;
 }
@@ -287,14 +290,10 @@ export default function CardOrdersPage() {
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-sm text-[var(--foreground)]">
-                        {order.order_type === "pro_initial"
-                          ? "Custom NFC Smart Card"
-                          : order.order_type === "team_addon"
-                          ? `Team Cards (${order.card_quantity} IDs)`
-                          : "Membership Renewal"}
+                        {orderTypeLabel(order.order_type, order.card_quantity)}
                       </span>
                       <span className="font-mono text-xs font-bold text-[var(--foreground)]">
-                        ₹{Number(order.total_amount).toLocaleString("en-IN")}
+                        {formatRupees(Number(order.total_amount))}
                       </span>
                     </div>
                     <p className="font-mono text-[11px] text-[var(--muted-foreground)] mt-0.5">
@@ -532,6 +531,19 @@ export default function CardOrdersPage() {
                     {addr.pincode && ` - ${addr.pincode}`}
                   </p>
                 </div>
+
+                {order.invoice && (
+                  <div className="flex items-start gap-2 rounded-[5px] border border-[var(--border)] px-3.5 py-2.5 text-xs">
+                    <FileText size={14} className="mt-0.5 shrink-0 text-[var(--muted-foreground)]" />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[var(--foreground)]">Tax invoice {order.invoice.number}</p>
+                      <p className="text-[11px] text-[var(--muted-foreground)] break-words">
+                        {order.invoice.emailed ? "Emailed to" : "Will be emailed to"}{" "}
+                        {order.invoice.emailTo || "your email address"}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Footer Reference & Order Actions */}
                 <div className="flex items-center justify-between pt-1 border-t border-[var(--border)] text-[11px] font-mono text-[var(--muted-foreground)]">
