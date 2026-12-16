@@ -11,6 +11,8 @@ import { getCurrentUser } from "@/supabase/current-user";
 import { useCurrentProfile } from "@/components/providers/current-profile-provider";
 import type { Profile, Review } from "@/supabase/database-types";
 import { initials, externalUrl } from "@/lib/utils";
+import ProfileCompletionCard from "@/features/profile/components/profile-completion-card";
+import { COMPLETION_SECTION, type CompletionItem } from "@/lib/profile-completion";
 import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
 import TestimonialsEditor from "@/features/testimonials/components/testimonials-editor";
 import ClientsEditor from "@/features/clients/components/clients-editor";
@@ -205,6 +207,34 @@ function OwnerProfilePage() {
     if (profile) setEditForm({ ...profile });
     setEditing(section);
   }
+
+  /* ---------- profile completion: open what fixes an item ---------- */
+  const [photoHint, setPhotoHint] = useState<string | null>(null);
+  function fixCompletionItem(item: Pick<CompletionItem, "id">) {
+    const section = COMPLETION_SECTION[item.id];
+    if (!section) return;
+    if (section === "photo") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      setPhotoHint(
+        item.id === "cover"
+          ? "Tap the camera on the cover photo (top right) to add your cover banner."
+          : "Tap the camera next to your logo to add it."
+      );
+      return;
+    }
+    startEdit(section);
+  }
+  // Home's checklist links here as /dashboard/profile?fix=<item>.
+  const [fixHandled, setFixHandled] = useState(false);
+  useEffect(() => {
+    if (fixHandled || !profile) return;
+    setFixHandled(true);
+    const fix = new URLSearchParams(window.location.search).get("fix");
+    if (!fix) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    fixCompletionItem({ id: fix });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, fixHandled]);
 
   const [typeError, setTypeError] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -591,6 +621,21 @@ function OwnerProfilePage() {
             <ExternalLink size={11} />
           </a>
         )}
+
+        {photoHint && (
+          <div role="status" className="mt-3 flex items-start gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--muted)] px-3 py-2 text-xs text-[var(--foreground)]">
+            <Camera size={14} className="mt-px shrink-0" />
+            <span className="flex-1">{photoHint}</span>
+            <button type="button" onClick={() => setPhotoHint(null)} className="font-medium underline">
+              OK
+            </button>
+          </div>
+        )}
+
+        {/* How complete the profile is; tapping a missing item opens its editor */}
+        <div className="mt-4">
+          <ProfileCompletionCard profile={profile} onFix={fixCompletionItem} compact />
+        </div>
 
         {/* Stats */}
         {(profile.years_in_business || profile.clients_served || reviews.length > 0) && (

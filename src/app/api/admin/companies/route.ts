@@ -369,6 +369,7 @@ export async function GET(request: Request) {
           n?.trialFollowUpStatus ?? ((p.trial_follow_up_status as "unattended" | "attended") || "unattended"),
         trialFollowUpNotes: n?.trialFollowUpNotes ?? (p.trial_follow_up_notes || ""),
         profileCompletionPercentage: completion.percentage,
+        profileCompletionMissing: completion.missingItems.map((m) => m.label),
         role: p.role || "user",
         isCampaignManager: Boolean(p.is_campaign_manager || p.role === "campaign_manager"),
         referredBy: p.referred_by || null,

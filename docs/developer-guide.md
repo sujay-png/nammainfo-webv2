@@ -961,6 +961,19 @@ The console at `/admin` is where the Namma Info team runs the business: companie
 | `src/app/admin/` | The Next.js pages (`/admin`, `/admin/login`) |
 | `src/app/api/admin/` | Server routes the console calls |
 
+### Profile completion (owner and admin)
+
+One checklist, `src/lib/profile-completion.ts` (`calculateProfileCompletion()`, 11 items), is used everywhere:
+
+| Where | What it shows |
+| --- | --- |
+| Owner Home and Profile screen | `src/features/profile/components/profile-completion-card.tsx`: %, "x of 11 done", missing items, full checklist on tap. Missing items link to `/dashboard/profile?fix=<item id>`; the Profile screen reads `fix` and opens the editor from `COMPLETION_SECTION` (logo/cover: a hint to use the camera button) |
+| Admin companies table | "Profile" column (bar + %, red below 60, amber below 100, green at 100; hover lists what's missing) and sorts "Profile: least / most complete" |
+| Admin company popup (Overview) | %, bar and the missing items; the header line shows "Profile n%" |
+| `/api/trial/apply` | Refuses the free trial below 60% |
+
+`/api/admin/companies` and `/api/admin/companies/[id]` return `profileCompletionPercentage` and `profileCompletionMissing` (labels).
+
 ### Two staff roles
 
 | Role | Set by | Can do |

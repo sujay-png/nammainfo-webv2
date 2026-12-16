@@ -37,6 +37,8 @@ export interface Company {
   trialFollowUpStatus?: "unattended" | "attended" | null;
   trialFollowUpNotes?: string | null;
   profileCompletionPercentage?: number;
+  /** Labels of the profile items still missing (same checklist owners see). */
+  profileCompletionMissing?: string[];
   role?: "user" | "admin" | "designer" | "campaign_manager" | "partner" | null;
   isCampaignManager?: boolean;
   referredBy?: string | null;
@@ -63,7 +65,7 @@ export interface CompanyWithEmployees extends Company {
 }
 
 export type CompanyFilterTab = "all" | "trial" | "pro" | "expired";
-export type CompanySortOption = "recent" | "a_z" | "z_a" | "expiring_soon";
+export type CompanySortOption = "recent" | "a_z" | "z_a" | "expiring_soon" | "profile_low" | "profile_high";
 
 export interface CompanyFilters {
   search: string;

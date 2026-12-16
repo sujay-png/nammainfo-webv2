@@ -28,6 +28,7 @@ import { getCurrentUser } from "@/supabase/current-user";
 import { formatDistanceToNow, initials } from "@/lib/utils";
 import type { Profile, Card, Review, Employee, Connection } from "@/supabase/database-types";
 import UpgradeToProModal from "@/components/UpgradeToProModal";
+import ProfileCompletionCard from "@/features/profile/components/profile-completion-card";
 import { resolveSavedCards } from "@/features/saved-cards/lib/resolve-saved-cards";
 import { savedKey } from "@/features/saved-cards/services/saved-cards.service";
 
@@ -647,10 +648,7 @@ function OwnerHomePage() {
 
   /* Derived data */
   const completionData = calculateProfileCompletion(profile);
-  const completionItems = completionData.items;
-  const completedCount = completionData.completedCount;
   const completionPct = completionData.percentage;
-  const pendingItems = completionData.missingItems;
 
   const avgRating =
     reviews.length > 0
@@ -693,44 +691,8 @@ function OwnerHomePage() {
         onOpenRenewal={() => setShowRenewalModal(true)}
       />
 
-      {/* Profile completion */}
-      {completionPct < 100 && (
-        <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <User size={16} className="text-[var(--primary)]" strokeWidth={1.8} />
-              <span className="text-sm font-medium text-[var(--foreground)]">
-                Profile Completion
-              </span>
-            </div>
-            <span className="font-mono text-xs font-semibold text-[var(--primary)]">
-              {completionPct}%
-            </span>
-          </div>
-
-          {/* Progress bar */}
-          <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
-            <div
-              className="h-full rounded-full bg-[var(--primary)] transition-all duration-500"
-              style={{ width: `${completionPct}%` }}
-            />
-          </div>
-
-          {/* Pending items (show up to 3) */}
-          <div className="space-y-2">
-            {pendingItems.slice(0, 3).map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                className="flex items-center justify-between rounded-[5px] bg-[var(--muted)] px-3 py-2.5 transition-colors hover:bg-[var(--accent)]"
-              >
-                <span className="text-xs text-[var(--foreground)]">{item.label}</span>
-                <ChevronRight size={14} className="text-[var(--muted-foreground)]" />
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Profile completion: always shown, with the full checklist on tap */}
+      <ProfileCompletionCard profile={profile} />
 
       {/* Quick actions */}
       <div className="grid grid-cols-3 gap-2.5 sm:gap-3">

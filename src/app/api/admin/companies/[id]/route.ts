@@ -4,11 +4,12 @@ import { requireAdminAuth, requireStaffAuth } from "@/admin/shared/lib/admin-aut
 import type { CompanyWithEmployees, AccountStatus, SubscriptionPlanType } from "@/admin/entities/company/model/types";
 import type { AdminEmployee } from "@/admin/entities/employee/model/types";
 import { getMembership } from "@/lib/membership";
+import { calculateProfileCompletion } from "@/lib/profile-completion";
 
 export const dynamic = "force-dynamic";
 
 const COMPANY_DETAIL_PROFILE_COLUMNS =
-  "id, is_admin, role, subscription_plan, is_member, status, subscription_started_at, membership_expires_at, trial_approved_at, purchased_id_count, card_process, referred_by, referred_by_code, default_card_template_url, next_followup_at, next_followup_note, business_name, owner_name, email, phone, username, slug, created_at, avatar_url, logo_url, trial_status, trial_coupon_code, trial_requested_at, trial_extension_days, trial_follow_up_milestone, trial_follow_up_status, trial_follow_up_notes";
+  "id, is_admin, role, subscription_plan, is_member, status, subscription_started_at, membership_expires_at, trial_approved_at, purchased_id_count, card_process, referred_by, referred_by_code, default_card_template_url, next_followup_at, next_followup_note, business_name, owner_name, email, phone, username, slug, created_at, avatar_url, logo_url, trial_status, trial_coupon_code, trial_requested_at, trial_extension_days, trial_follow_up_milestone, trial_follow_up_status, trial_follow_up_notes, cover_url, bio, address, services, products, social_links";
 const COMPANY_DETAIL_EMPLOYEE_COLUMNS =
   "id, owner_id, name, designation, email, phone, slug, avatar_url, cover_url, is_active, plan, status, subscription_started_at, subscription_expires_at, created_at, card_process";
 
@@ -207,7 +208,12 @@ export async function GET(
       }
     }
 
+    // Same checklist the owner sees on Home (src/lib/profile-completion.ts).
+    const completion = calculateProfileCompletion(p as unknown as Parameters<typeof calculateProfileCompletion>[0]);
+
     const company: CompanyWithEmployees = {
+      profileCompletionPercentage: completion.percentage,
+      profileCompletionMissing: completion.missingItems.map((m) => m.label),
       id: p.id,
       businessName: p.business_name || p.username || "Unnamed Business",
       ownerName: p.owner_name || "Owner",

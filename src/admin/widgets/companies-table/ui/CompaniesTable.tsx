@@ -9,6 +9,22 @@ import { formatDate, getDaysRemaining } from "@/admin/shared/lib/formatters";
 import { Badge } from "@/admin/shared/ui/Badge";
 import type { Company } from "@/admin/entities/company/model/types";
 
+/** Profile completion % with a small bar; the missing items show on hover. */
+function ProfileCompletion({ company }: { company: Company }) {
+  const pct = company.profileCompletionPercentage;
+  if (typeof pct !== "number") return <span className="font-mono text-[11px] text-[var(--muted-foreground)]">—</span>;
+  const tone = pct === 100 ? "bg-emerald-500" : pct >= 60 ? "bg-amber-500" : "bg-red-500";
+  const missing = company.profileCompletionMissing ?? [];
+  return (
+    <div className="flex items-center gap-2" title={missing.length ? `Missing: ${missing.join(", ")}` : "Profile complete"}>
+      <div className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--muted)]">
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
+      </div>
+      <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--foreground)]">{pct}%</span>
+    </div>
+  );
+}
+
 interface CompaniesTableProps {
   companies: Company[];
   loading: boolean;
@@ -63,6 +79,7 @@ export const CompaniesTable: React.FC<CompaniesTableProps> = ({
               <th scope="col" className="px-4 py-3">Plan Tier</th>
               <th scope="col" className="px-4 py-3">Member Since</th>
               <th scope="col" className="px-4 py-3">Validity</th>
+              <th scope="col" className="px-4 py-3">Profile</th>
               <th scope="col" className="px-4 py-3">Status</th>
               <th scope="col" className="px-5 py-3 text-right">Actions</th>
             </tr>
@@ -199,6 +216,11 @@ export const CompaniesTable: React.FC<CompaniesTableProps> = ({
                         {isExpired ? "Expired" : validity.label}
                       </span>
                     )}
+                  </td>
+
+                  {/* Profile completion */}
+                  <td className="px-4 py-3.5 whitespace-nowrap">
+                    <ProfileCompletion company={company} />
                   </td>
 
                   {/* Status (Dynamic: Active / Renew / Expired / N/A) */}
@@ -351,8 +373,9 @@ export const CompaniesTable: React.FC<CompaniesTableProps> = ({
               </div>
 
               <div className="flex items-center justify-between pt-0.5">
-                <span className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                <span className="flex items-center gap-3 font-mono text-[10px] text-[var(--muted-foreground)]">
                   Joined {formatDate(company.createdAt)}
+                  <ProfileCompletion company={company} />
                 </span>
                 <div
                   className="flex items-center gap-1.5"

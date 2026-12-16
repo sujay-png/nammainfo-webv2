@@ -752,6 +752,7 @@ Eagerly waiting for your response.`;
                 <p className="text-xs text-[var(--muted-foreground)] truncate">
                   Owner: <span className="font-medium text-[var(--foreground)]">{current.ownerName}</span>
                   {current.email && ` • ${current.email}`}
+                  {typeof current.profileCompletionPercentage === "number" && ` • Profile ${current.profileCompletionPercentage}%`}
                 </p>
               </div>
             </div>
@@ -1166,6 +1167,60 @@ Eagerly waiting for your response.`;
                   </span>
                 </div>
               </div>
+
+              {/* Profile completion: the same checklist the owner sees on Home */}
+              {typeof current.profileCompletionPercentage === "number" && (
+                <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h4 className="font-headline text-xs font-bold uppercase tracking-wider text-[var(--foreground)]">
+                      Profile Completion
+                    </h4>
+                    <span
+                      className={`font-mono text-sm font-bold tabular-nums ${
+                        current.profileCompletionPercentage === 100
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : current.profileCompletionPercentage >= 60
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-red-600 dark:text-red-400"
+                      }`}
+                    >
+                      {current.profileCompletionPercentage}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
+                    <div
+                      className={`h-full rounded-full ${
+                        current.profileCompletionPercentage === 100
+                          ? "bg-emerald-500"
+                          : current.profileCompletionPercentage >= 60
+                          ? "bg-amber-500"
+                          : "bg-red-500"
+                      }`}
+                      style={{ width: `${current.profileCompletionPercentage}%` }}
+                    />
+                  </div>
+                  {(current.profileCompletionMissing ?? []).length > 0 ? (
+                    <div className="text-xs">
+                      <span className="text-[var(--muted-foreground)] block mb-1.5">Still missing</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(current.profileCompletionMissing ?? []).map((m) => (
+                          <span
+                            key={m}
+                            className="rounded-[4px] border border-[var(--border)] bg-[var(--accent)]/40 px-2 py-0.5 text-[11px] text-[var(--foreground)]"
+                          >
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[var(--muted-foreground)]">Everything on the checklist is filled in.</p>
+                  )}
+                  {current.profileCompletionPercentage < 60 && (
+                    <p className="text-[11px] text-[var(--muted-foreground)]">Below 60%: they can&apos;t apply for the free trial yet.</p>
+                  )}
+                </div>
+              )}
 
               {/* Contact & Registration Information */}
               <div className="rounded-[5px] border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">

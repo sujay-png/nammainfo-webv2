@@ -391,8 +391,10 @@ export default function UserManualContent() {
 
         <Sub id="profile-complete" title="Check your profile is complete">
           <p>
-            <strong>Home</strong> shows <strong>Profile Completion</strong> as a percentage and lists what&apos;s still missing. Tap a
-            missing item to jump to it. You need <strong>60%</strong> to apply for the free trial and <strong>100%</strong> to order your
+            <strong>Home</strong> and the top of the <strong>Profile</strong> screen show <strong>Profile completion</strong>: a percentage,
+            how many of the 11 items are done, and what&apos;s still missing. Tap <strong>See full checklist</strong> to see every item
+            ticked or not. Tap a missing item (or <strong>Add</strong> on the Profile screen) to open the right editor; for the logo and
+            cover photo it points you to the camera button. It stays visible at 100% as <strong>Profile complete</strong>. You need <strong>60%</strong> to apply for the free trial and <strong>100%</strong> to order your
             physical card, so your card is printed with the right details.
           </p>
           <Screens

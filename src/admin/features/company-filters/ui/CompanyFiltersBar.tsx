@@ -97,6 +97,8 @@ export const CompanyFiltersBar: React.FC<CompanyFiltersBarProps> = ({
               <option value="a_z">Alphabetical (A–Z)</option>
               <option value="z_a">Alphabetical (Z–A)</option>
               <option value="expiring_soon">Expiring Soon</option>
+              <option value="profile_low">Profile: least complete</option>
+              <option value="profile_high">Profile: most complete</option>
             </select>
           </div>
 

@@ -351,6 +351,10 @@ export const AdminDashboardView: React.FC = () => {
       if (sortBy === "z_a") {
         return (b.businessName || "").localeCompare(a.businessName || "");
       }
+      if (sortBy === "profile_low" || sortBy === "profile_high") {
+        const diff = (a.profileCompletionPercentage ?? 0) - (b.profileCompletionPercentage ?? 0);
+        return sortBy === "profile_low" ? diff : -diff;
+      }
       if (sortBy === "expiring_soon") {
         const aExp = a.membershipExpiresAt ? new Date(a.membershipExpiresAt).getTime() : Number.MAX_SAFE_INTEGER;
         const bExp = b.membershipExpiresAt ? new Date(b.membershipExpiresAt).getTime() : Number.MAX_SAFE_INTEGER;
