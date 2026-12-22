@@ -43,6 +43,7 @@ async function postToResend(
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
       // Resend delivers one email per key (kept 24 hours), even if our request is repeated.
+      // Keys use the invoice id, not its number: a deleted invoice's number can be issued again.
       "Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify({
@@ -94,8 +95,8 @@ async function sendInvoice(
         invoice,
         invoice.email_to,
         resend
-          ? `invoice-resend/${invoice.invoice_number}/${invoice.email_attempts + 1}`
-          : `invoice/${invoice.invoice_number}`
+          ? `invoice-resend/${invoice.id}/${invoice.email_attempts + 1}`
+          : `invoice/${invoice.id}`
       );
     } catch (err) {
       error = err instanceof Error ? err.message : "Could not send the email.";
@@ -124,7 +125,7 @@ async function sendInvoice(
       entityType: "order",
       entityId: invoice.order_id,
       profileId: invoice.profile_id,
-      dedupeKey: apiKey ? `invoice_email_${invoice.invoice_number}` : "invoice_email_not_configured",
+      dedupeKey: apiKey ? `invoice_email_${invoice.id}` : "invoice_email_not_configured",
     });
   }
   return { ok: false, error };
