@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildInclusiveQuote,
+  buildOldOrderQuote,
   buildQuote,
   formatRupees,
   initialBillingDetails,
@@ -62,23 +62,23 @@ test("discount comes off before GST, and renewals have no delivery charge", () =
   assert.equal(renewal.total, 10612.92);
 });
 
-test("old payments: GST is taken out of the amount paid, which never changes", () => {
+test("old payments: priced like checkout, the amount paid plus delivery and GST", () => {
   const old = { orderType: "pro_initial", cardQuantity: 1, amountPaid: 1999 } as const;
-  const igst = buildInclusiveQuote({ ...old, outsideKarnataka: true });
-  assert.deepEqual([igst.taxable, igst.igst, igst.total, igst.delivery], [1694.07, 304.93, 1999, 0]);
+  const igst = buildOldOrderQuote({ ...old, outsideKarnataka: true });
+  assert.deepEqual([igst.subtotal, igst.delivery, igst.taxable, igst.igst, igst.total], [1999, 60, 2059, 370.62, 2429.62]);
+  assert.equal(igst.roundOff, undefined);
 
-  for (let amountPaid = 1; amountPaid <= 60000; amountPaid++) {
-    for (const outsideKarnataka of [true, false]) {
-      const q = buildInclusiveQuote({ orderType: "team_addon", cardQuantity: 3, amountPaid, outsideKarnataka });
-      const paise = (n: number) => Math.round(n * 100);
-      assert.equal(
-        paise(q.taxable) + paise(q.cgst) + paise(q.sgst) + paise(q.igst) + paise(q.roundOff ?? 0),
-        amountPaid * 100
-      );
-      assert.equal(q.cgst, q.sgst);
-      assert.ok(Math.abs(q.roundOff ?? 0) <= 0.02);
-    }
-  }
+  const team = buildOldOrderQuote({ orderType: "team_addon", cardQuantity: 2, amountPaid: 3998, outsideKarnataka: false });
+  assert.deepEqual([team.lines[0].quantity, team.lines[0].rate, team.lines[0].amount], [2, 1999, 3998]);
+  assert.deepEqual([team.cgst, team.sgst, team.total], [365.22, 365.22, 4788.44]);
+
+  // Another order on the same invoice carries the delivery; renewals never ship.
+  assert.equal(buildOldOrderQuote({ ...old, outsideKarnataka: false, delivery: false }).delivery, 0);
+  assert.equal(buildOldOrderQuote({ ...old, orderType: "renewal", outsideKarnataka: false }).delivery, 0);
+
+  // Uneven splits still add up to the amount paid.
+  const uneven = buildOldOrderQuote({ orderType: "team_addon", cardQuantity: 3, amountPaid: 1000, outsideKarnataka: false });
+  assert.equal(uneven.subtotal, 1000);
 });
 
 test("billing details: state is required outside Karnataka and the GSTIN must match it", () => {

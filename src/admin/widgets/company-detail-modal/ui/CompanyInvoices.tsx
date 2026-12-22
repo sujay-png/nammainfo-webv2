@@ -5,7 +5,13 @@ import { Files, FilePlus2, Loader2 } from "lucide-react";
 import type { CompanyBill } from "@/app/api/admin/companies/[id]/invoices/route";
 import { InvoicePanel } from "@/admin/shared/ui/InvoicePanel";
 import { BillingFields } from "@/components/checkout-billing";
-import { formatRupees, validateBillingDetails, type BillingDetails } from "@/lib/billing/gst";
+import {
+  DELIVERY_CHARGE,
+  GST_PERCENT,
+  formatRupees,
+  validateBillingDetails,
+  type BillingDetails,
+} from "@/lib/billing/gst";
 
 /** The company's bills, each with download and email. Old payments can be given an invoice. */
 export function CompanyInvoices({ companyId }: { companyId: string }) {
@@ -205,9 +211,9 @@ function CombineInvoice({
         locationLabel="Customer is outside Karnataka"
       />
       <p className="text-[11px] text-[var(--muted-foreground)]">
-        All selected payments go on one invoice, one line each, with the GST added up. Amounts paid before GST
-        billing are treated as including GST. The invoice gets today&apos;s date and the next invoice number, and
-        can&apos;t be changed afterwards. It is not emailed until you send it.
+        All selected payments go on one invoice, one line each. Priced like checkout: each amount paid is the price,
+        plus one {formatRupees(DELIVERY_CHARGE)} delivery charge and {GST_PERCENT}% GST. The invoice gets today&apos;s
+        date and the next invoice number, and can&apos;t be changed afterwards. It is not emailed until you send it.
       </p>
       {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
       <div className="flex justify-end gap-2">
@@ -285,8 +291,9 @@ function CreateInvoice({
         locationLabel="Customer is outside Karnataka"
       />
       <p className="text-[11px] text-[var(--muted-foreground)]">
-        The {formatRupees(amount)} paid is treated as including GST. The invoice gets today&apos;s date and the next
-        invoice number, and can&apos;t be changed afterwards. It is not emailed until you send it.
+        Priced like checkout: the {formatRupees(amount)} paid is the price, plus {formatRupees(DELIVERY_CHARGE)} delivery
+        (not on renewals) and {GST_PERCENT}% GST. The invoice gets today&apos;s date and the next invoice number, and
+        can&apos;t be changed afterwards. It is not emailed until you send it.
       </p>
       {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
       <div className="flex justify-end gap-2">

@@ -3,7 +3,7 @@ import {
   STATE_CODES,
   PLAN_YEAR_MS,
   billingState,
-  buildInclusiveQuote,
+  buildOldOrderQuote,
   normalizeGstin,
   planPeriodFor,
   type BillingDetails,
@@ -159,22 +159,24 @@ type InvoiceableOrder = {
 type IssueResult = { ok: true } | { ok: false; status: number; error: string };
 
 /**
- * Buyer and bill of one paid order. Payments from before GST billing are
- * treated as GST-inclusive; payments made since then use what was quoted at
- * checkout, and ignore `billing`.
+ * Buyer and bill of one paid order. Payments made since GST billing use what
+ * was quoted at checkout, and ignore `billing`. Older ones are priced the same
+ * way: the amount paid is the price, and delivery and GST are added on top.
  */
 async function billForOrder(
   admin: SupabaseClient,
   order: InvoiceableOrder,
-  billing: BillingDetails
-): Promise<{ buyer: InvoiceBuyer; quote: Quote }> {
+  billing: BillingDetails,
+  /** Older payments: whether this one carries the delivery charge. */
+  delivery = true
+): Promise<{ buyer: InvoiceBuyer; quote: Quote; fromCheckout: boolean }> {
   const { data: checkout, error: checkoutErr } = await admin
     .from("payment_checkouts")
     .select("quote, buyer")
     .eq("razorpay_order_id", order.razorpay_order_id)
     .maybeSingle();
   if (checkoutErr) throw new Error(checkoutErr.message);
-  if (checkout) return { buyer: checkout.buyer, quote: checkout.quote };
+  if (checkout) return { buyer: checkout.buyer, quote: checkout.quote, fromCheckout: true };
 
   const { data: profile, error: profileErr } = await admin
     .from("profiles")
@@ -189,11 +191,12 @@ async function billForOrder(
     gstin: billing.gstin,
     email: billing.email.trim(),
   });
-  const quote = buildInclusiveQuote({
+  const quote = buildOldOrderQuote({
     orderType: order.order_type,
     cardQuantity: Number(order.card_quantity),
     amountPaid: Number(order.total_amount),
     outsideKarnataka: billing.outsideKarnataka,
+    delivery,
   });
   // Today's plan dates only apply if the plan has not been renewed since this payment.
   const expiresAt = profile.membership_expires_at;
@@ -203,7 +206,7 @@ async function billForOrder(
     quote.planStartedAt = profile.subscription_started_at;
     quote.planExpiresAt = expiresAt;
   }
-  return { buyer, quote };
+  return { buyer, quote, fromCheckout: false };
 }
 
 /** Creates the invoice of a payment that has none, on an admin's request. */
@@ -294,7 +297,12 @@ export async function createCombinedInvoice(
   }
   orders.sort((a, b) => a.created_at.localeCompare(b.created_at));
 
-  const bills = await Promise.all(orders.map((order) => billForOrder(admin, order, billing)));
+  // Older payments bought together were shipped together: one delivery charge,
+  // on the first that ships anything (renewals ship nothing).
+  const shipsWith = orders.find((o) => o.order_type !== "renewal")?.id;
+  const bills = await Promise.all(
+    orders.map((order) => billForOrder(admin, order, billing, order.id === shipsWith))
+  );
   if (new Set(bills.map((b) => b.quote.interState)).size > 1) {
     return {
       ok: false,

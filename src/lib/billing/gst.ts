@@ -144,9 +144,9 @@ export interface Quote {
   sgst: number;
   igst: number;
   taxTotal: number;
-  /** Old payments only: the paisa or two that makes the split add up to what was paid. */
+  /** Invoices issued before old payments were priced like checkout: the paisa that made the split add up. */
   roundOff?: number;
-  /** Old payments only: the cards were shipped free. */
+  /** Invoices issued before old payments were priced like checkout: the cards were shipped free. */
   freeDelivery?: boolean;
   /** The plan's dates at the time of checkout (null: no date). See planPeriodFor. */
   planStartedAt?: string | null;
@@ -162,10 +162,12 @@ export function buildQuote(input: {
   lines: QuoteLine[];
   discount?: number;
   outsideKarnataka: boolean;
+  /** False: no delivery charge (it is on another order of the same invoice). */
+  delivery?: boolean;
 }): Quote {
   const subtotal = roundPaise(input.lines.reduce((sum, line) => sum + line.amount, 0));
   const discount = Math.min(subtotal, Math.max(0, input.discount ?? 0));
-  const delivery = input.orderType === "renewal" ? 0 : DELIVERY_CHARGE;
+  const delivery = input.orderType === "renewal" || input.delivery === false ? 0 : DELIVERY_CHARGE;
   const taxable = roundPaise(subtotal - discount + delivery);
   const interState = input.outsideKarnataka;
   const half = roundPaise((taxable * GST_PERCENT) / 200);
@@ -225,29 +227,22 @@ export const orderLines = {
 };
 
 /**
- * Bill for a payment made before GST was charged separately: the amount paid
- * is final and already includes the GST, and delivery was free.
+ * Bill for a payment made before GST was charged separately, priced the way
+ * checkout prices it today: the amount paid is the price of the items, and
+ * delivery (unless `delivery` is false) and GST are added on top.
  */
-export function buildInclusiveQuote(input: {
+export function buildOldOrderQuote(input: {
   orderType: OrderType;
   cardQuantity: number;
   amountPaid: number;
   outsideKarnataka: boolean;
+  /** False when another order on the same invoice already carries the delivery charge. */
+  delivery?: boolean;
 }): Quote {
-  const paid = Math.round(input.amountPaid * 100);
-  const interState = input.outsideKarnataka;
-  const taxOn = (taxable: number) =>
-    interState ? Math.round((taxable * GST_PERCENT) / 100) : 2 * Math.round((taxable * GST_PERCENT) / 200);
-
-  // In paise. Rounding can leave the sum a paisa off, so try the neighbours too.
-  const nearest = Math.round((paid * 100) / (100 + GST_PERCENT));
-  const taxable = [nearest, nearest - 1, nearest + 1].find((t) => t + taxOn(t) === paid) ?? nearest;
-  const tax = taxOn(taxable);
-  const amount = taxable / 100;
-
+  const amount = roundPaise(input.amountPaid);
   const quantity = Math.max(1, input.cardQuantity);
   const rate = roundPaise(amount / quantity);
-  const [item] =
+  const lines =
     input.orderType === "pro_initial"
       ? orderLines.proInitial(amount, 0, 0)
       : input.orderType === "renewal"
@@ -256,25 +251,16 @@ export function buildInclusiveQuote(input: {
       ? orderLines.teamSlots(quantity, rate)
       : orderLines.primaryCards(quantity, rate);
   if (input.orderType === "pro_initial" && quantity > 1) {
-    item.details = ["1 year membership", `Includes ${quantity} custom primary NFC cards`];
+    lines[0].details = ["1 year membership", `Includes ${quantity} custom primary NFC cards`];
   }
-  item.amount = amount;
-
-  return {
-    lines: [item],
-    subtotal: amount,
-    discount: 0,
-    delivery: 0,
-    freeDelivery: input.orderType !== "renewal",
-    taxable: amount,
-    interState,
-    cgst: interState ? 0 : tax / 200,
-    sgst: interState ? 0 : tax / 200,
-    igst: interState ? tax / 100 : 0,
-    taxTotal: tax / 100,
-    roundOff: (paid - taxable - tax) / 100,
-    total: paid / 100,
-  };
+  // Uneven splits: the line adds up to what was paid, not to quantity x rate.
+  lines[0].amount = amount;
+  return buildQuote({
+    orderType: input.orderType,
+    lines,
+    outsideKarnataka: input.outsideKarnataka,
+    delivery: input.delivery,
+  });
 }
 
 /** "₹1,999" or "₹660.80": paise only when there are any. */

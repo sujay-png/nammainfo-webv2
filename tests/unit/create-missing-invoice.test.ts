@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMissingInvoice } from "../../src/lib/invoices/service";
+import { createCombinedInvoice, createMissingInvoice } from "../../src/lib/invoices/service";
 
 const billing = { outsideKarnataka: false, state: "", gstin: "", email: "buyer@example.com" };
 const oldOrder = {
@@ -26,7 +26,9 @@ function mockAdmin(order: any, checkout: any = null) {
   const client: any = {
     from: (table: string) => {
       const result = async () => ({ data: rows[table], error: null });
-      const api: any = { select: () => api, eq: () => api, single: result, maybeSingle: result };
+      const api: any = { select: () => api, eq: () => api, in: () => api, single: result, maybeSingle: result };
+      // Awaiting the query itself (no .single()) gives the rows.
+      api.then = (resolve: any) => resolve({ data: rows[table], error: null });
       return api;
     },
     rpc: async (_name: string, args: any) => {
@@ -37,12 +39,13 @@ function mockAdmin(order: any, checkout: any = null) {
   return { client, issued };
 }
 
-test("an old payment gets a GST-inclusive invoice at the real address, without emailing it", async () => {
+test("an old payment is priced like checkout, at the real address, without emailing it", async () => {
   const { client, issued } = mockAdmin(oldOrder);
   assert.deepEqual(await createMissingInvoice(client, "o1", billing), { ok: true });
   const [data] = issued;
-  assert.equal(data.quote.total, 1999);
-  assert.equal(data.quote.delivery, 0);
+  // 1999 + 60 delivery, plus 18% GST.
+  assert.equal(data.quote.total, 2429.62);
+  assert.equal(data.quote.delivery, 60);
   assert.equal(data.autoEmail, false);
   assert.deepEqual(
     [data.buyer.contactName, data.buyer.address, data.buyer.city, data.buyer.email],
@@ -63,4 +66,30 @@ test("unpaid, free and cancelled orders can't be invoiced", async () => {
     assert.equal((await createMissingInvoice(client, "o1", billing)).ok, false);
     assert.equal(issued.length, 0);
   }
+});
+
+test("orders bought together share one invoice and one delivery charge", async () => {
+  const orders = [
+    { ...oldOrder, id: "o2", order_type: "team_addon", card_quantity: 2, total_amount: 3998, created_at: "2026-12-02T06:02:00Z" },
+    { ...oldOrder, id: "o1", created_at: "2026-12-02T06:00:00Z" },
+    { ...oldOrder, id: "o3", order_type: "primary_card_addon", total_amount: 500, created_at: "2026-12-02T06:01:00Z" },
+  ];
+  const { client, issued } = mockAdmin(orders);
+  assert.deepEqual(await createCombinedInvoice(client, "p1", ["o1", "o2", "o3"], billing), { ok: true });
+  const [data] = issued;
+  assert.deepEqual(data.orderIds, ["o1", "o3", "o2"]);
+  assert.equal(data.orderType, "pro_initial");
+  assert.equal(data.quote.lines.length, 3);
+  assert.equal(data.quote.subtotal, 6497);
+  assert.equal(data.quote.delivery, 60);
+  assert.equal(data.quote.taxable, 6557);
+  assert.equal(data.quote.total, 7737.26);
+  assert.equal(data.autoEmail, false);
+});
+
+test("a combined invoice needs two orders of the same company", async () => {
+  const { client, issued } = mockAdmin([oldOrder, { ...oldOrder, id: "o2", profile_id: "someone-else" }]);
+  assert.equal((await createCombinedInvoice(client, "p1", ["o1"], billing)).ok, false);
+  assert.equal((await createCombinedInvoice(client, "p1", ["o1", "o2"], billing)).ok, false);
+  assert.equal(issued.length, 0);
 });
