@@ -64,6 +64,7 @@ interface Row {
 
 export function renderInvoicePdf(invoice: InvoiceRecord): Promise<Buffer> {
   const { seller, buyer, quote, paymentId, orderedAt, planPeriod } = invoice.data;
+  const orderIds = invoice.data.orderIds ?? [invoice.data.orderId];
 
   const doc = new PDFDocument({
     size: "A4",
@@ -287,10 +288,13 @@ export function renderInvoicePdf(invoice: InvoiceRecord): Promise<Buffer> {
     };
     cell(MID, 0, "Invoice No.", invoice.invoice_number);
     cell(MID2, 0, "Dated", formatDate(invoice.issued_at));
-    cell(MID, 1, "Buyer's Order No.", invoice.data.orderId.slice(0, 8).toUpperCase());
+    const paymentIds = paymentId ? paymentId.split(", ") : [];
+    // One cell is too narrow for several: the first, and how many more (all are in the remarks).
+    const more = (count: number) => (count > 1 ? ` +${count - 1}` : "");
+    cell(MID, 1, "Buyer's Order No.", orderIds[0].slice(0, 8).toUpperCase() + more(orderIds.length));
     cell(MID2, 1, "Dated", formatDate(orderedAt));
     cell(MID, 2, "Mode/Terms of Payment", "Paid online (Razorpay)");
-    cell(MID2, 2, "Payment Ref.", paymentId);
+    cell(MID2, 2, "Payment Ref.", (paymentIds[0] ?? "") + more(paymentIds.length));
     for (const row of [1, 2, 3]) hLine(TOP + row * rowHeight, MID, RIGHT);
     vLine(MID2, TOP, TOP + 3 * rowHeight);
     draw("Terms of Delivery", MID + PAD, TOP + 3 * rowHeight + 11, "regular", 8);
@@ -419,8 +423,10 @@ export function renderInvoicePdf(invoice: InvoiceRecord): Promise<Buffer> {
     top = bottom;
     const signTop = top + 62;
     draw("Remarks:", LEFT + PAD, top + 13, "italic", 8);
-    const remark = `Payment received in full online through Razorpay${paymentId ? ` (${paymentId})` : ""}.`;
-    wrap(remark, MID - LEFT - PAD * 3, "regular", 8).forEach((value, i) =>
+    const remark =
+      `Payment received in full online through Razorpay${paymentId ? ` (${paymentId})` : ""}.` +
+      (orderIds.length > 1 ? ` Covers orders ${orderIds.map((id) => id.slice(0, 8).toUpperCase()).join(", ")}.` : "");
+    wrap(remark, MID - LEFT - PAD * 3, "regular", 8).slice(0, 4).forEach((value, i) =>
       draw(value, LEFT + PAD, top + 24 + i * 10, "regular", 8)
     );
     draw("Company's Bank Details", MID + PAD, top + 11, "regular", 8);

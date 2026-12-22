@@ -34,7 +34,10 @@ export interface InvoiceData {
   buyer: InvoiceBuyer;
   quote: Quote;
   paymentId: string;
+  /** The first order. */
   orderId: string;
+  /** Every order, oldest first, when one invoice covers several. */
+  orderIds?: string[];
   orderedAt: string;
   orderType: OrderType;
   /** Plan dates, on the PDF and in the email. */
@@ -137,75 +140,91 @@ export async function ensureInvoice(admin: SupabaseClient, orderId: string): Pro
   }
 }
 
-/**
- * Creates the invoice of a payment that has none, on an admin's request.
- * Payments from before GST billing are treated as GST-inclusive. Payments made
- * since then use what was quoted at checkout, and ignore `billing`.
- */
-export async function createMissingInvoice(
-  admin: SupabaseClient,
-  orderId: string,
-  billing: BillingDetails
-): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  const { data: order, error } = await admin
-    .from("orders")
-    .select(
-      "id, profile_id, order_type, card_quantity, total_amount, status, shipping_address, razorpay_order_id, razorpay_payment_id, created_at"
-    )
-    .eq("id", orderId)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!order) return { ok: false, status: 404, error: "Order not found." };
-  if (!canInvoiceOrder(order)) {
-    return { ok: false, status: 400, error: "Only paid orders that were not cancelled can have an invoice." };
-  }
+const ORDER_COLUMNS =
+  "id, profile_id, order_type, card_quantity, total_amount, status, shipping_address, razorpay_order_id, razorpay_payment_id, created_at";
 
+type InvoiceableOrder = {
+  id: string;
+  profile_id: string;
+  order_type: OrderType;
+  card_quantity: number | string;
+  total_amount: number | string;
+  status: string;
+  shipping_address: Record<string, unknown> | null;
+  razorpay_order_id: string | null;
+  razorpay_payment_id: string | null;
+  created_at: string;
+};
+
+type IssueResult = { ok: true } | { ok: false; status: number; error: string };
+
+/**
+ * Buyer and bill of one paid order. Payments from before GST billing are
+ * treated as GST-inclusive; payments made since then use what was quoted at
+ * checkout, and ignore `billing`.
+ */
+async function billForOrder(
+  admin: SupabaseClient,
+  order: InvoiceableOrder,
+  billing: BillingDetails
+): Promise<{ buyer: InvoiceBuyer; quote: Quote }> {
   const { data: checkout, error: checkoutErr } = await admin
     .from("payment_checkouts")
     .select("quote, buyer")
     .eq("razorpay_order_id", order.razorpay_order_id)
     .maybeSingle();
   if (checkoutErr) throw new Error(checkoutErr.message);
+  if (checkout) return { buyer: checkout.buyer, quote: checkout.quote };
 
-  let buyer = checkout?.buyer;
-  let quote = checkout?.quote;
-  if (!checkout) {
-    const { data: profile, error: profileErr } = await admin
-      .from("profiles")
-      .select(
-        "business_name, owner_name, phone, address, city, pincode, subscription_started_at, membership_expires_at"
-      )
-      .eq("id", order.profile_id)
-      .single();
-    if (profileErr) throw new Error(profileErr.message);
-    buyer = buildInvoiceBuyer({
-      profile,
-      shipping: order.shipping_address ?? {},
-      state: billingState(billing),
-      gstin: billing.gstin,
-      email: billing.email.trim(),
-    });
-    quote = buildInclusiveQuote({
-      orderType: order.order_type,
-      cardQuantity: Number(order.card_quantity),
-      amountPaid: Number(order.total_amount),
-      outsideKarnataka: billing.outsideKarnataka,
-    });
-    // Today's plan dates only apply if the plan has not been renewed since this payment.
-    const expiresAt = profile.membership_expires_at;
-    const sameYear =
-      expiresAt && new Date(expiresAt).getTime() - new Date(order.created_at).getTime() <= PLAN_YEAR_MS;
-    if (order.order_type !== "renewal" && sameYear) {
-      quote.planStartedAt = profile.subscription_started_at;
-      quote.planExpiresAt = expiresAt;
-    }
+  const { data: profile, error: profileErr } = await admin
+    .from("profiles")
+    .select("business_name, owner_name, phone, address, city, pincode, subscription_started_at, membership_expires_at")
+    .eq("id", order.profile_id)
+    .single();
+  if (profileErr) throw new Error(profileErr.message);
+  const buyer = buildInvoiceBuyer({
+    profile,
+    shipping: order.shipping_address ?? {},
+    state: billingState(billing),
+    gstin: billing.gstin,
+    email: billing.email.trim(),
+  });
+  const quote = buildInclusiveQuote({
+    orderType: order.order_type,
+    cardQuantity: Number(order.card_quantity),
+    amountPaid: Number(order.total_amount),
+    outsideKarnataka: billing.outsideKarnataka,
+  });
+  // Today's plan dates only apply if the plan has not been renewed since this payment.
+  const expiresAt = profile.membership_expires_at;
+  const sameYear =
+    expiresAt && new Date(expiresAt).getTime() - new Date(order.created_at).getTime() <= PLAN_YEAR_MS;
+  if (order.order_type !== "renewal" && sameYear) {
+    quote.planStartedAt = profile.subscription_started_at;
+    quote.planExpiresAt = expiresAt;
+  }
+  return { buyer, quote };
+}
+
+/** Creates the invoice of a payment that has none, on an admin's request. */
+export async function createMissingInvoice(
+  admin: SupabaseClient,
+  orderId: string,
+  billing: BillingDetails
+): Promise<IssueResult> {
+  const { data: order, error } = await admin.from("orders").select(ORDER_COLUMNS).eq("id", orderId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!order) return { ok: false, status: 404, error: "Order not found." };
+  if (!canInvoiceOrder(order)) {
+    return { ok: false, status: 400, error: "Only paid orders that were not cancelled can have an invoice." };
   }
 
+  const { buyer, quote } = await billForOrder(admin, order, billing);
   const data: InvoiceData = {
     seller: INVOICE_COMPANY,
     buyer,
     quote,
-    paymentId: order.razorpay_payment_id,
+    paymentId: order.razorpay_payment_id ?? "",
     orderId: order.id,
     orderedAt: order.created_at,
     orderType: order.order_type,
@@ -218,6 +237,108 @@ export async function createMissingInvoice(
     p_data: data,
   });
   if (issueErr) throw new Error(issueErr.message);
+  return { ok: true };
+}
+
+const roundPaise = (rupees: number) => Math.round((rupees + Number.EPSILON) * 100) / 100;
+
+/** One bill made of several: every line, and the charges and taxes added up. */
+export function combineQuotes(quotes: Quote[]): Quote {
+  const sum = (pick: (q: Quote) => number | undefined) =>
+    roundPaise(quotes.reduce((total, q) => total + (pick(q) ?? 0), 0));
+  const roundOff = sum((q) => q.roundOff);
+  return {
+    lines: quotes.flatMap((q) => q.lines),
+    subtotal: sum((q) => q.subtotal),
+    discount: sum((q) => q.discount),
+    delivery: sum((q) => q.delivery),
+    taxable: sum((q) => q.taxable),
+    interState: quotes[0].interState,
+    cgst: sum((q) => q.cgst),
+    sgst: sum((q) => q.sgst),
+    igst: sum((q) => q.igst),
+    taxTotal: sum((q) => q.taxTotal),
+    ...(roundOff ? { roundOff } : {}),
+    ...(quotes.some((q) => q.freeDelivery) ? { freeDelivery: true } : {}),
+    total: sum((q) => q.total),
+  };
+}
+
+// Whose plan dates a combined invoice shows: the order that buys the plan.
+const PLAN_ORDER_RANK: Record<OrderType, number> = {
+  pro_initial: 0,
+  renewal: 1,
+  team_addon: 2,
+  primary_card_addon: 3,
+  team_card_addon: 4,
+};
+
+/** One invoice for several orders of a company paid together, on an admin's request. Not emailed. */
+export async function createCombinedInvoice(
+  admin: SupabaseClient,
+  profileId: string,
+  orderIds: string[],
+  billing: BillingDetails
+): Promise<IssueResult> {
+  const ids = Array.from(new Set(orderIds));
+  if (ids.length < 2) return { ok: false, status: 400, error: "Select at least two payments." };
+
+  const { data, error } = await admin.from("orders").select(ORDER_COLUMNS).in("id", ids);
+  if (error) throw new Error(error.message);
+  const orders = (data ?? []) as InvoiceableOrder[];
+  if (orders.length !== ids.length || orders.some((o) => o.profile_id !== profileId)) {
+    return { ok: false, status: 404, error: "Some of these orders were not found." };
+  }
+  if (!orders.every(canInvoiceOrder)) {
+    return { ok: false, status: 400, error: "Only paid orders that were not cancelled can have an invoice." };
+  }
+  orders.sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+  const bills = await Promise.all(orders.map((order) => billForOrder(admin, order, billing)));
+  if (new Set(bills.map((b) => b.quote.interState)).size > 1) {
+    return {
+      ok: false,
+      status: 400,
+      error: "These payments were billed with different GST (IGST and CGST/SGST), so they need separate invoices.",
+    };
+  }
+
+  const planIndex = orders.reduce(
+    (best, o, i) => (PLAN_ORDER_RANK[o.order_type] < PLAN_ORDER_RANK[orders[best].order_type] ? i : best),
+    0
+  );
+  const planOrder = orders[planIndex];
+  const planQuote = bills[planIndex].quote;
+  const quote = combineQuotes(bills.map((b) => b.quote));
+  quote.planStartedAt = planQuote.planStartedAt;
+  quote.planExpiresAt = planQuote.planExpiresAt;
+  quote.planIsTrial = planQuote.planIsTrial;
+
+  const paymentIds = Array.from(new Set(orders.map((o) => o.razorpay_payment_id ?? "").filter(Boolean)));
+  const invoiceData: InvoiceData = {
+    seller: INVOICE_COMPANY,
+    // The plan order's buyer, so the GSTIN matches the plan purchase.
+    buyer: bills[planIndex].buyer,
+    quote,
+    paymentId: paymentIds.join(", "),
+    orderId: orders[0].id,
+    orderIds: orders.map((o) => o.id),
+    orderedAt: orders[0].created_at,
+    orderType: planOrder.order_type,
+    planPeriod: planPeriodFor(planOrder.order_type, planOrder.created_at, planQuote),
+    autoEmail: false,
+  };
+  const { error: issueErr } = await admin.rpc("issue_combined_invoice", {
+    p_order_ids: invoiceData.orderIds,
+    p_profile_id: profileId,
+    p_data: invoiceData,
+  });
+  if (issueErr) {
+    if (issueErr.message.includes("already has an invoice")) {
+      return { ok: false, status: 409, error: "One of these payments already has an invoice. Reload and try again." };
+    }
+    throw new Error(issueErr.message);
+  }
   return { ok: true };
 }
 
@@ -273,6 +394,20 @@ export async function getInvoiceSummaries(
     }
     for (const row of data ?? []) {
       if (row.order_id) summaries.set(row.order_id, toInvoiceSummary(row));
+    }
+
+    // The other orders of combined invoices.
+    const { data: links, error: linksErr } = await supabase
+      .from("invoice_orders")
+      .select(`order_id, invoices (${INVOICE_SUMMARY_COLUMNS})`)
+      .in("order_id", orderIds.slice(i, i + 200));
+    if (linksErr) {
+      // Before the combined invoices migration: nothing to add.
+      if (linksErr.code !== "42P01") console.error("[invoices] could not load combined invoices:", linksErr.message);
+      continue;
+    }
+    for (const link of (links ?? []) as unknown as { order_id: string; invoices: Parameters<typeof toInvoiceSummary>[0] | null }[]) {
+      if (link.invoices && !summaries.has(link.order_id)) summaries.set(link.order_id, toInvoiceSummary(link.invoices));
     }
   }
   return summaries;
