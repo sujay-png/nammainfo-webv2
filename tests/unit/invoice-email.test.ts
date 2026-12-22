@@ -52,7 +52,21 @@ function mockAdmin(invoices: any[]) {
   const notifications: any[] = [];
   const from = (table: string): any => {
     if (table !== "invoices") {
-      return { upsert: async (row: any) => void notifications.push(row) };
+      // staff_notifications: insert (upsert) and the auto-resolve update by dedupe key.
+      const nFilters: ((r: any) => boolean)[] = [];
+      let nPatch: any = null;
+      const n: any = {
+        upsert: async (row: any) => void notifications.push({ ...row, resolved_at: null }),
+        update: (p: any) => ((nPatch = p), n),
+        in: (k: string, v: any[]) => (nFilters.push((r) => v.includes(r[k])), n),
+        eq: (k: string, v: any) => (nFilters.push((r) => r[k] === v), n),
+        is: (k: string, v: any) => (nFilters.push((r) => r[k] === v), n),
+        then: (resolve: any) => {
+          notifications.filter((r) => nFilters.every((f) => f(r))).forEach((r) => Object.assign(r, nPatch));
+          return resolve({ data: null, error: null });
+        },
+      };
+      return n;
     }
     const filters: ((r: any) => boolean)[] = [];
     let patch: any = null;
@@ -132,6 +146,9 @@ test("a failed email is recorded, reported to admins, and retried with identical
   assert.deepEqual(await sendPendingInvoiceEmails(client), { sent: 1, failed: 0 });
   assert.equal(invoice.email_error, null);
   assert.deepEqual(sent[1], sent[0]);
+  // Sent on retry: the "Invoice not emailed" action item closes itself.
+  assert.ok(notifications[0].resolved_at);
+  assert.equal(notifications[0].resolved_by_name, "System");
 });
 
 test("without an API key nothing is lost: the attempt is not counted", async () => {

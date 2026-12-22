@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import { autoResolveActionItemsForProfile } from "@/lib/fulfillment/action-item-resolution";
 
 export const dynamic = "force-dynamic";
 
@@ -94,6 +95,7 @@ export async function POST(
       entityType: "withdrawal",
       entityId: withdrawalId,
     });
+    await autoResolveActionItemsForProfile(supabase, withdrawal.campaign_manager_id);
 
     return NextResponse.json({
       success: true,

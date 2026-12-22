@@ -14,6 +14,7 @@ import {
   type FulfillmentStage,
   type StaffRole,
 } from "./state-machine";
+import { autoResolveActionItemsForProfile } from "./action-item-resolution";
 
 export interface ActorInfo {
   id: string;
@@ -630,6 +631,8 @@ export async function transitionFulfillmentJobStage(
   }
 
   await Promise.all(sideEffects);
+  // A card job moving on may finish the payment / card-details items for this company.
+  await autoResolveActionItemsForProfile(admin, job.profile_id);
 
   return { ok: true, job: updatedJob };
 }
@@ -904,6 +907,7 @@ export async function syncMilestoneChange(
   );
 
   await Promise.all(tasks);
+  await autoResolveActionItemsForProfile(admin, params.profileId);
 
   return { ok: true, cardProcess: updatedProcess };
 }
@@ -1014,6 +1018,7 @@ export async function syncEmployeeMilestoneChange(
   if (updErr) {
     return { ok: false, status: 500, error: updErr.message || "Failed to save team member status." };
   }
+  await autoResolveActionItemsForProfile(admin, params.profileId);
 
   return { ok: true, cardProcess: updated };
 }

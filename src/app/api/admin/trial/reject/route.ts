@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 import { saveAdminNotes } from "@/admin/shared/lib/admin-notes";
+import { autoResolveActionItemsForProfile } from "@/lib/fulfillment/action-item-resolution";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
       await saveAdminNotes(supabase, companyId, {
         notes: reason ? `Rejected: ${reason}` : "Trial application rejected by admin.",
       });
+      await autoResolveActionItemsForProfile(supabase, companyId);
     }
 
     if (updateErr) {

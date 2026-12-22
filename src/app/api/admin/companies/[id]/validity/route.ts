@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
+import { autoResolveActionItemsForProfile } from "@/lib/fulfillment/action-item-resolution";
 import {
   TOTAL_REFERRAL_POOL,
   getCouponRewardAmount,
@@ -279,6 +280,9 @@ export async function POST(
     } catch (revalErr) {
       console.warn("[Admin API] Failed to revalidate cache paths:", revalErr);
     }
+
+    // A plan change can settle a pending trial request.
+    if (updates.trial_status) await autoResolveActionItemsForProfile(supabase, id);
 
     return NextResponse.json({ success: true, updates });
   } catch (err: any) {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import { autoResolveActionItemsForProfile } from "@/lib/fulfillment/action-item-resolution";
 import {
   resolveAffiliateDecisionTransition,
   type AffiliateDecision,
@@ -134,6 +135,9 @@ export async function POST(
         })
         .eq("id", reqRow.user_id);
     }
+
+    // The request is decided: close its "Action required" item.
+    await autoResolveActionItemsForProfile(supabase, reqRow.user_id);
 
     return NextResponse.json({
       success: true,

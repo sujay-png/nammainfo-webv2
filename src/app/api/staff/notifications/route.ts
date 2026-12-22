@@ -3,6 +3,7 @@ import { waitUntil } from "@vercel/functions";
 import { resolveSessionRole } from "@/admin/shared/lib/admin-auth";
 import type { createAdminClient } from "@/supabase/admin";
 import { runScheduledAlertSweep } from "@/lib/fulfillment/service";
+import { AUTO_RESOLVED_BY_NAME, autoResolveActionItems } from "@/lib/fulfillment/action-item-resolution";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,7 @@ let lastSweepAt = 0;
 let sweepPromise: Promise<unknown> | null = null;
 
 const BASE_COLUMNS =
-  "id, recipient_role, event_type, severity, title, message, entity_type, entity_id, profile_id, is_read, created_at";
+  "id, recipient_role, event_type, severity, title, message, entity_type, entity_id, profile_id, dedupe_key, is_read, created_at";
 const RESOLVED_COLUMNS = ", resolved_at, resolved_by_name";
 
 function triggerBackgroundSweep(admin: ReturnType<typeof createAdminClient>) {
@@ -79,6 +80,22 @@ export async function GET(request: Request) {
     }
 
     const notifications = (data || []) as any[];
+
+    // Close open items whose work the system can already see is done (e.g. an affiliate
+    // request that was approved or rejected), so the list and counts are right on load.
+    if (actionsOnly && ctx.role === "admin" && !missingResolvedColumns) {
+      const open = notifications.filter((n) => n.severity === "action_required" && !n.resolved_at);
+      const nowIso = new Date().toISOString();
+      const closed = new Set(await autoResolveActionItems(ctx.admin, open, nowIso));
+      for (const n of notifications) {
+        if (closed.has(n.id)) {
+          n.resolved_at = nowIso;
+          n.resolved_by_name = AUTO_RESOLVED_BY_NAME;
+          n.is_read = true;
+        }
+      }
+    }
+
     const unreadCount = notifications.filter((n) => !n.is_read).length;
     const openCount = actionsOnly ? notifications.filter((n) => !n.resolved_at).length : undefined;
 

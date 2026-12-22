@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import {
+  autoResolveActionItemsByDedupeKeys,
+  invoiceEmailDedupeKey,
+  INVOICE_EMAIL_NOT_CONFIGURED_KEY,
+} from "@/lib/fulfillment/action-item-resolution";
 import { buildInvoiceEmail } from "./email-template";
 import { renderInvoicePdf } from "./render-invoice";
 import type { InvoiceRecord } from "./service";
@@ -112,7 +117,14 @@ async function sendInvoice(
     )
     .eq("id", invoice.id);
   if (saveErr) console.error(`[invoices] could not save the email status of ${invoice.invoice_number}:`, saveErr.message);
-  if (!error) return { ok: true };
+  if (!error) {
+    // Sent after all: close the "Invoice not emailed" item, and the "not configured" one now the key works.
+    await autoResolveActionItemsByDedupeKeys(admin, [
+      invoiceEmailDedupeKey(invoice.id),
+      INVOICE_EMAIL_NOT_CONFIGURED_KEY,
+    ]);
+    return { ok: true };
+  }
 
   console.error(`[invoices] ${invoice.invoice_number} was not emailed:`, error);
   if (!resend) {
@@ -125,7 +137,7 @@ async function sendInvoice(
       entityType: "order",
       entityId: invoice.order_id,
       profileId: invoice.profile_id,
-      dedupeKey: apiKey ? `invoice_email_${invoice.id}` : "invoice_email_not_configured",
+      dedupeKey: apiKey ? invoiceEmailDedupeKey(invoice.id) : INVOICE_EMAIL_NOT_CONFIGURED_KEY,
     });
   }
   return { ok: false, error };

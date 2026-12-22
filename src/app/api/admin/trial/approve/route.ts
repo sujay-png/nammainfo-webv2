@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdminAuth } from "@/admin/shared/lib/admin-auth";
 import { saveAdminNotes } from "@/admin/shared/lib/admin-notes";
 import { createFulfillmentAndFollowupsForTrial } from "@/lib/fulfillment/service";
+import { autoResolveActionItemsForProfile } from "@/lib/fulfillment/action-item-resolution";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,7 @@ export async function POST(request: Request) {
         notes: `100-day Free Trial approved on ${now.toLocaleDateString("en-IN")}. Day 30 follow-up scheduled.`,
       });
       await createFulfillmentAndFollowupsForTrial(supabase, companyId, now.toISOString());
+      await autoResolveActionItemsForProfile(supabase, companyId);
     }
 
     if (updateErr) {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveSessionRole } from "@/admin/shared/lib/admin-auth";
 import { createStaffNotification } from "@/lib/fulfillment/service";
+import { autoResolveActionItemsForProfile } from "@/lib/fulfillment/action-item-resolution";
 
 export const dynamic = "force-dynamic";
 
@@ -189,6 +190,7 @@ export async function PATCH(request: Request) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+    if (status !== "pending") await autoResolveActionItemsForProfile(ctx.admin, data?.profile_id);
 
     return NextResponse.json({ success: true, followup: data });
   } catch (err: any) {
