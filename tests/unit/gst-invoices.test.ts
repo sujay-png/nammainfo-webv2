@@ -13,16 +13,16 @@ import { buildInvoiceBuyer, type InvoiceRecord } from "../../src/lib/invoices/se
 import { INVOICE_COMPANY } from "../../src/lib/invoices/company";
 import { renderInvoicePdf } from "../../src/lib/invoices/render-invoice";
 
-test("inside Karnataka: ₹60 delivery, then CGST 9% + SGST 9%", () => {
+test("inside Karnataka: ₹55 delivery, then CGST 9% + SGST 9%", () => {
   const q = buildQuote({
     orderType: "primary_card_addon",
     lines: orderLines.primaryCards(1, 500),
     outsideKarnataka: false,
   });
-  assert.equal(q.delivery, 60);
-  assert.equal(q.taxable, 560);
-  assert.deepEqual([q.cgst, q.sgst, q.igst], [50.4, 50.4, 0]);
-  assert.equal(q.total, 660.8);
+  assert.equal(q.delivery, 55);
+  assert.equal(q.taxable, 555);
+  assert.deepEqual([q.cgst, q.sgst, q.igst], [49.95, 49.95, 0]);
+  assert.equal(q.total, 654.9);
 });
 
 test("outside Karnataka: the same total, charged as IGST 18%", () => {
@@ -38,9 +38,9 @@ test("outside Karnataka: the same total, charged as IGST 18%", () => {
     outsideKarnataka: true,
   });
   assert.equal(q.lines[0].quantity, 3);
-  assert.equal(q.taxable, 1560);
-  assert.deepEqual([q.cgst, q.sgst, q.igst], [0, 0, 280.8]);
-  assert.equal(q.total, 1840.8);
+  assert.equal(q.taxable, 1555);
+  assert.deepEqual([q.cgst, q.sgst, q.igst], [0, 0, 279.9]);
+  assert.equal(q.total, 1834.9);
 });
 
 test("discount comes off before GST, and renewals have no delivery charge", () => {
@@ -50,8 +50,8 @@ test("discount comes off before GST, and renewals have no delivery charge", () =
     discount: 200,
     outsideKarnataka: false,
   });
-  assert.equal(pro.taxable, 2859);
-  assert.equal(pro.total, 3373.62);
+  assert.equal(pro.taxable, 2854);
+  assert.equal(pro.total, 3367.72);
 
   const renewal = buildQuote({
     orderType: "renewal",
@@ -65,12 +65,12 @@ test("discount comes off before GST, and renewals have no delivery charge", () =
 test("old payments: priced like checkout, the amount paid plus delivery and GST", () => {
   const old = { orderType: "pro_initial", cardQuantity: 1, amountPaid: 1999 } as const;
   const igst = buildOldOrderQuote({ ...old, outsideKarnataka: true });
-  assert.deepEqual([igst.subtotal, igst.delivery, igst.taxable, igst.igst, igst.total], [1999, 60, 2059, 370.62, 2429.62]);
+  assert.deepEqual([igst.subtotal, igst.delivery, igst.taxable, igst.igst, igst.total], [1999, 55, 2054, 369.72, 2423.72]);
   assert.equal(igst.roundOff, undefined);
 
   const team = buildOldOrderQuote({ orderType: "team_addon", cardQuantity: 2, amountPaid: 3998, outsideKarnataka: false });
   assert.deepEqual([team.lines[0].quantity, team.lines[0].rate, team.lines[0].amount], [2, 1999, 3998]);
-  assert.deepEqual([team.cgst, team.sgst, team.total], [365.22, 365.22, 4788.44]);
+  assert.deepEqual([team.cgst, team.sgst, team.total], [364.77, 364.77, 4782.54]);
 
   // Another order on the same invoice carries the delivery; renewals never ship.
   assert.equal(buildOldOrderQuote({ ...old, outsideKarnataka: false, delivery: false }).delivery, 0);

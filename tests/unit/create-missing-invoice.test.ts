@@ -43,9 +43,9 @@ test("an old payment is priced like checkout, at the real address, without email
   const { client, issued } = mockAdmin(oldOrder);
   assert.deepEqual(await createMissingInvoice(client, "o1", billing), { ok: true });
   const [data] = issued;
-  // 1999 + 60 delivery, plus 18% GST.
-  assert.equal(data.quote.total, 2429.62);
-  assert.equal(data.quote.delivery, 60);
+  // 1999 + 55 delivery, plus 18% GST.
+  assert.equal(data.quote.total, 2423.72);
+  assert.equal(data.quote.delivery, 55);
   assert.equal(data.autoEmail, false);
   assert.deepEqual(
     [data.buyer.contactName, data.buyer.address, data.buyer.city, data.buyer.email],
@@ -81,9 +81,9 @@ test("orders bought together share one invoice and one delivery charge", async (
   assert.equal(data.orderType, "pro_initial");
   assert.equal(data.quote.lines.length, 3);
   assert.equal(data.quote.subtotal, 6497);
-  assert.equal(data.quote.delivery, 60);
-  assert.equal(data.quote.taxable, 6557);
-  assert.equal(data.quote.total, 7737.26);
+  assert.equal(data.quote.delivery, 55);
+  assert.equal(data.quote.taxable, 6552);
+  assert.equal(data.quote.total, 7731.36);
   assert.equal(data.autoEmail, false);
 });
 

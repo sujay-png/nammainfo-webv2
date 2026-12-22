@@ -216,7 +216,7 @@ test("the email says what was bought and for which dates", () => {
   assert.match(subject, /active until 10 Jan 2028/);
   for (const body of [html, text]) {
     assert.ok(body.includes("10 Jan 2027") && body.includes("10 Jan 2028"));
-    assert.ok(body.includes("₹660.80"));
+    assert.ok(body.includes("₹654.90"));
   }
   // An old bill sent by an admin must not read like a new purchase.
   invoice.data.autoEmail = false;

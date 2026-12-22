@@ -426,7 +426,7 @@ export default function UserManualContent() {
               </tbody>
             </table>
           </div>
-          <p><strong>Delivery and GST.</strong> Prices are before tax. Every card order adds a flat ₹60 delivery charge, and 18% GST is added to every payment. Your tax invoice is emailed to you as a PDF after payment.</p>
+          <p><strong>Delivery and GST.</strong> Prices are before tax. Every card order adds a flat ₹55 delivery charge, and 18% GST is added to every payment. Your tax invoice is emailed to you as a PDF after payment.</p>
           <p><strong>Volume pricing.</strong> The price per card depends on the total number of cards in your business (yours plus your team&apos;s): 1 to 4 cards ₹1,999 each, 5 to 24 cards ₹1,499 each, 25 or more ₹999 each.</p>
         </Sub>
 

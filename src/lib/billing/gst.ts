@@ -15,7 +15,7 @@ export const ORDER_TYPES: OrderType[] = [
 ];
 
 /** Flat charge per order (not per card). Renewals ship nothing, so they don't pay it. */
-export const DELIVERY_CHARGE = 60;
+export const DELIVERY_CHARGE = 55;
 export const GST_PERCENT = 18;
 export const HOME_STATE = "Karnataka";
 
