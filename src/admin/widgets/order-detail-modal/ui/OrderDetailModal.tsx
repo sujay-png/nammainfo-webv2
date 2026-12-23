@@ -1,5 +1,6 @@
 "use client";
 
+import { whatsappDigits } from "@/lib/phone";
 import React, { useState } from "react";
 import {
   Package,
@@ -65,8 +66,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 
   const getCleanPhone = (phone?: string | null) => {
     if (!phone) return null;
-    const clean = phone.replace(/[^0-9]/g, "");
-    return clean.length === 10 ? `91${clean}` : clean;
+    return whatsappDigits(phone);
   };
 
   const cleanPhone = getCleanPhone(order.phone || order.shippingAddress?.phone);

@@ -18,9 +18,8 @@ import { useTheme } from "@/hooks/use-theme";
 import InstallAppPrompt from "@/features/install-app/components/add-to-home-screen-popup";
 import { AccountProvider } from "@/components/providers/account-provider";
 import { CurrentProfileProvider, useCurrentProfile } from "@/components/providers/current-profile-provider";
-import RequireBusinessType from "@/features/business-type/components/business-type-required-popup";
 import RequirePhone from "@/features/phone-required/components/phone-required-popup";
-import { formatIndianMobile } from "@/lib/phone";
+import { formatPhone } from "@/lib/phone";
 import { flushPendingSaves } from "@/features/saved-cards/services/saved-cards.service";
 
 const tabs = [
@@ -56,7 +55,6 @@ function DashboardShellInner({
   const { user: ctxUser, profile: ctxProfile, loading: profileLoading, refresh: refreshProfile } = useCurrentProfile();
   const [isStandalone, setIsStandalone] = useState(false);
   const [isCampaignManager, setIsCampaignManager] = useState(false);
-  const [needsTypeFor, setNeedsTypeFor] = useState<string | null>(null);
   const [needsPhoneFor, setNeedsPhoneFor] = useState<string | null>(null);
 
   useEffect(() => {
@@ -134,12 +132,11 @@ function DashboardShellInner({
         setColorTheme(saved);
       }
 
-      if (row && "business_type" in row && !row.business_type && row.business_name?.trim()) {
-        setNeedsTypeFor(ctxUser.id);
-      }
+      // No business-type popup any more: the type is chosen per category of
+      // products / services (Profile → Services & Products).
 
       if (row && !row.phone?.trim()) {
-        const fromSignup = formatIndianMobile((ctxUser.user_metadata as { phone?: string } | undefined)?.phone);
+        const fromSignup = formatPhone((ctxUser.user_metadata as { phone?: string } | undefined)?.phone);
         if (fromSignup) {
           await supabase.from("profiles").update({ phone: fromSignup } as Record<string, unknown>).eq("id", ctxUser.id);
           await refreshProfile();
@@ -185,15 +182,6 @@ function DashboardShellInner({
           userId={needsPhoneFor}
           onDone={() => {
             setNeedsPhoneFor(null);
-            router.refresh();
-          }}
-        />
-      ) : needsTypeFor ? (
-        <RequireBusinessType
-          userId={needsTypeFor}
-          onDone={() => {
-            setNeedsTypeFor(null);
-            // Let open pages (e.g. Profile) pick up the new value.
             router.refresh();
           }}
         />

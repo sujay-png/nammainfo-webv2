@@ -1,3 +1,4 @@
+import { toE164 } from "@/lib/phone";
 import type { ContactRow, Employee, Profile } from "@/supabase/database-types";
 
 /* ------------------------------------------------------------------ */
@@ -78,7 +79,7 @@ export function buildVCard(profile: Profile, opts: { sourceUrl?: string; photo?:
     ...nameLines(profile.owner_name ?? "", profile.business_name ?? ""),
     profile.business_name && `ORG:${esc(profile.business_name)}`,
     profile.job_title && `TITLE:${esc(profile.job_title)}`,
-    profile.phone && `TEL;TYPE=WORK,VOICE:${esc(profile.phone)}`,
+    profile.phone && `TEL;TYPE=WORK,VOICE:${esc(toE164(profile.phone) ?? profile.phone)}`,
     profile.email && `EMAIL;TYPE=INTERNET,WORK:${esc(profile.email)}`,
     profile.website && `URL:${esc(ensureProtocol(profile.website))}`,
     profile.address && `ADR;TYPE=WORK:;;${esc(profile.address)};;;;`,
@@ -97,7 +98,7 @@ export function buildEmployeeVCard(
     ...nameLines(employee.name, owner.business_name ?? ""),
     owner.business_name && `ORG:${esc(owner.business_name)}`,
     employee.designation && `TITLE:${esc(employee.designation)}`,
-    employee.phone && `TEL;TYPE=WORK,VOICE:${esc(employee.phone)}`,
+    employee.phone && `TEL;TYPE=WORK,VOICE:${esc(toE164(employee.phone) ?? employee.phone)}`,
     employee.email && `EMAIL;TYPE=INTERNET,WORK:${esc(employee.email)}`,
     owner.website && `URL:${esc(ensureProtocol(owner.website))}`,
     owner.address && `ADR;TYPE=WORK:;;${esc(owner.address)};;;;`,
@@ -114,7 +115,7 @@ export function buildContactVCard(contact: ContactRow) {
 
   return finish([
     ...nameLines(contact.name, "Contact"),
-    contact.phone && `TEL;TYPE=CELL,VOICE:${esc(contact.phone)}`,
+    contact.phone && `TEL;TYPE=CELL,VOICE:${esc(toE164(contact.phone) ?? contact.phone)}`,
     contact.email && `EMAIL;TYPE=INTERNET:${esc(contact.email)}`,
     noteLines.length > 0 && `NOTE:${esc(noteLines.join("\n"))}`,
   ]);

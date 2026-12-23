@@ -1,5 +1,7 @@
 "use client";
 
+import { formatPhone } from "@/lib/phone";
+import { PhoneInput } from "@/components/forms/phone-input";
 import { lockScroll, unlockScroll } from "@/lib/scroll-lock";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, Lock, ScanLine, X } from "lucide-react";
@@ -203,7 +205,7 @@ export default function VisitorDetailsGate({
       if (known?.name) {
         setName(known.name);
         if (known.phone) {
-          setPhone(known.phone.replace(/^\+?91(?=\d{10}$)/, ""));
+          setPhone(known.phone);
           setUseEmail(false);
         } else if (known.email) {
           setEmail(known.email);
@@ -255,12 +257,12 @@ export default function VisitorDetailsGate({
     e.preventDefault();
     if (cardStep === "back") return finishWithCard(null); // card photo taken: details optional
     const n = name.trim();
-    const digits = phone.replace(/[^0-9]/g, "");
+    const intl = formatPhone(phone);
     const em = email.trim();
     if (n.length < 2) return setError("Please enter your name.");
-    if (!useEmail && (digits.length < 10 || digits.length > 13)) return setError("Please enter a valid phone number.");
+    if (!useEmail && !intl) return setError("Please enter a valid mobile number. Pick your country first if it isn't shown.");
     if (useEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return setError("Please enter a valid email.");
-    const d: Details = useEmail ? { name: n, email: em } : { name: n, phone: phone.trim() };
+    const d: Details = useEmail ? { name: n, email: em } : { name: n, phone: intl! };
     try {
       localStorage.setItem(DETAILS_KEY, JSON.stringify(d));
     } catch {}
@@ -276,11 +278,11 @@ export default function VisitorDetailsGate({
   /** Valid parts of whatever the visitor typed (all optional with a card). */
   function typedDetails(): Details {
     const n = name.trim();
-    const digits = phone.replace(/[^0-9]/g, "");
+    const intl = formatPhone(phone);
     const em = email.trim();
     return {
       name: n.length >= 2 ? n : "",
-      phone: !useEmail && digits.length >= 10 && digits.length <= 13 ? phone.trim() : undefined,
+      phone: !useEmail && intl ? intl : undefined,
       email: useEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? em : undefined,
     };
   }
@@ -439,20 +441,13 @@ export default function VisitorDetailsGate({
                   className={ui.input}
                 />
               ) : (
-                <div className="flex h-11 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)] transition focus-within:border-[var(--muted-foreground)] focus-within:shadow-[0_0_0_3px_var(--muted)]">
-                  <span className="flex items-center border-r border-[var(--border)] bg-[var(--muted)] px-3 text-[15px] text-[var(--muted-foreground)]">
-                    +91
-                  </span>
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel-national"
-                    placeholder="98765 43210"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-transparent px-3 text-[15px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-                  />
-                </div>
+                <PhoneInput
+                  value={phone}
+                  onChange={setPhone}
+                  className="h-11 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)] transition focus-within:border-[var(--muted-foreground)] focus-within:shadow-[0_0_0_3px_var(--muted)]"
+                  countryClassName="border-r border-[var(--border)] bg-[var(--muted)] pr-2.5"
+                  inputClassName="px-3 text-[15px] text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]"
+                />
               )}
             </div>
           </div>

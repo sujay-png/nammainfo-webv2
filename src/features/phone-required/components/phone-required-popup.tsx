@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Phone } from "lucide-react";
 import { createClient } from "@/supabase/client";
-import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
+import { formatPhone, PHONE_ERROR } from "@/lib/phone";
+import { PhoneInput } from "@/components/forms/phone-input";
 
 /**
  * Required, one-time sheet for business owners whose profile has no
@@ -23,7 +24,7 @@ export default function RequirePhone({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const phone = formatIndianMobile(value);
+    const phone = formatPhone(value);
     if (!phone) {
       setError(PHONE_ERROR);
       return;
@@ -63,24 +64,17 @@ export default function RequirePhone({
           Customers use it to call and WhatsApp you from your card. It&apos;s needed to continue.
         </p>
 
-        <div className="flex overflow-hidden rounded-2xl border border-[var(--border)] focus-within:border-[var(--foreground)]">
-          <span className="flex items-center border-r border-[var(--border)] bg-[var(--muted)] px-3.5 text-sm text-[var(--muted-foreground)]">
-            +91
-          </span>
-          <input
-            type="tel"
-            inputMode="numeric"
-            autoComplete="tel-national"
-            autoFocus
-            placeholder="98765 43210"
-            value={value}
-            onChange={(e) => {
-              setValue(e.target.value);
-              if (error) setError(null);
-            }}
-            className="w-full bg-transparent px-3.5 py-3.5 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-          />
-        </div>
+        <PhoneInput
+          autoFocus
+          value={value}
+          onChange={(v) => {
+            setValue(v);
+            if (error) setError(null);
+          }}
+          className="overflow-hidden rounded-2xl border border-[var(--border)] focus-within:border-[var(--foreground)]"
+          countryClassName="border-r border-[var(--border)] bg-[var(--muted)] pl-3.5 pr-2.5 text-sm"
+          inputClassName="px-3.5 py-3.5 text-sm text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]"
+        />
         {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
 
         <button

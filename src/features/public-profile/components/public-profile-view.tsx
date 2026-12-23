@@ -1,5 +1,7 @@
 "use client";
 
+import { itemRole } from "@/features/business-type/lib/business-types";
+import { telHref, whatsappDigits } from "@/lib/phone";
 import { useState, useMemo, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
@@ -91,8 +93,7 @@ function ensureProtocol(url: string): string {
 function socialHref(link: { platform: string; url: string }): string {
   const p = link.platform.toLowerCase();
   if (p.includes("whatsapp")) {
-    const digits = link.url.replace(/[^0-9]/g, "");
-    return `https://wa.me/${digits}`;
+    return `https://wa.me/${whatsappDigits(link.url) ?? link.url.replace(/[^0-9]/g, "")}`;
   }
   return ensureProtocol(link.url);
 }
@@ -105,7 +106,7 @@ function getWhatsAppNumber(
     l.platform.toLowerCase().includes("whatsapp")
   );
   if (!wa) return null;
-  return wa.url.replace(/[^0-9]/g, "");
+  return whatsappDigits(wa.url) ?? wa.url.replace(/[^0-9]/g, "");
 }
 
 /* ------------------------------------------------------------------ */
@@ -120,7 +121,7 @@ function getWhatsAppNumber(
 /*  templates are mixed randomly, so refreshing gives fresh wording.    */
 /* ------------------------------------------------------------------ */
 
-type ReviewItem = { name: string; description?: string; category?: string; kind: "service" | "product" };
+type ReviewItem = { name: string; description?: string; category?: string; role?: string; kind: "service" | "product" };
 
 const rand = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 
@@ -209,19 +210,26 @@ type ReviewRole =
   | "freelancer"
   | "product"; // product, business type unknown: neutral wording, never claims they made it
 
-/** Which angle to write from, based on the business type and the item. */
-function reviewRole(businessType: string | null | undefined, kind: ReviewItem["kind"]): ReviewRole {
+/**
+ * Which angle to write from. Each category of products / services has its
+ * own role (chosen in Services & Products), so a business that both sells
+ * laptops and does IT services gets shop-style reviews for the laptops and
+ * service-style reviews for the services. Items saved before that use the
+ * old business-wide type.
+ */
+function reviewRole(businessType: string | null | undefined, kind: ReviewItem["kind"], ownRole?: string): ReviewRole {
+  const r = itemRole(kind, ownRole, businessType);
   if (kind === "service") {
-    if (businessType === "agency") return "agency";
-    if (businessType === "freelancer") return "freelancer";
+    if (r === "agency") return "agency";
+    if (r === "freelancer") return "freelancer";
     return "service";
   }
-  switch (businessType) {
+  switch (r) {
     case "retailer":
     case "manufacturer":
     case "wholesaler":
     case "distributor":
-      return businessType;
+      return r;
     default:
       return "product";
   }
@@ -601,7 +609,10 @@ function generateReviewSuggestions(
   if (items.length === 0) {
     const productish = ["retailer", "manufacturer", "wholesaler", "distributor"].includes(businessType ?? "");
     const kind = filter?.kind ?? (productish ? "product" : "service");
-    items = [{ name: category || (kind === "product" ? "their products" : "their service"), kind }];
+    // Keep the role of the category asked for, if it has one.
+    const all = [...services, ...products] as ReviewItem[];
+    const role = all.find((it) => it.kind === kind && category && it.category?.trim() === category && it.role)?.role;
+    items = [{ name: category || (kind === "product" ? "their products" : "their service"), kind, role }];
   }
 
   const packs = rolePacks(owner);
@@ -655,7 +666,7 @@ function generateReviewSuggestions(
     const item = order[i % order.length];
     const s = item.name.trim();
     const d = descSentence(item.description);
-    const role = reviewRole(businessType, item.kind);
+    const role = reviewRole(businessType, item.kind, item.role);
     const pack = packs[role];
 
     // Opening sentence + people sentence = what Google shows first. Skip any
@@ -1000,7 +1011,7 @@ export default function PublicProfileView({
           <div className="mt-4 grid grid-cols-3 gap-2 px-5">
             {profile.phone && (
               <QuickAction
-                href={`tel:${profile.phone}`}
+                href={telHref(profile.phone)}
                 icon={<Phone size={18} />}
                 label="Call"
               />

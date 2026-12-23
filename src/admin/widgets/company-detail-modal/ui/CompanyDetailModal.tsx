@@ -1,5 +1,6 @@
 "use client";
 
+import { whatsappDigits } from "@/lib/phone";
 import React, { useState, useEffect } from "react";
 import {
   Phone,
@@ -219,8 +220,7 @@ export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = ({
   const recipientName = current.ownerName || current.businessName || "there";
   const cardSlug = current.username || current.slug || "";
   const cardLink = cardSlug ? `https://nammainfo.in/${cardSlug}` : "https://nammainfo.in";
-  const rawRecipientPhone = (current.phone || current.phoneNumber || "").replace(/\D/g, "");
-  const cleanRecipientPhone = rawRecipientPhone.length === 10 ? `91${rawRecipientPhone}` : rawRecipientPhone;
+  const cleanRecipientPhone = whatsappDigits(current.phone || current.phoneNumber) ?? "";
 
   const defaultGreetingMessage = `Hey ${recipientName}
 Greetings from nammainfo.in

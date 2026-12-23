@@ -4,8 +4,7 @@ import EmployeeGate from "@/components/auth/owner-or-employee-gate";
 import EmployeeProfile from "@/features/employee-dashboard/components/employee-profile";
 
 import { useEffect, useState, useCallback } from "react";
-import { businessTypeLabel } from "@/features/business-type/lib/business-types";
-import BusinessTypePicker from "@/features/business-type/components/business-type-picker";
+import CatalogEditor from "@/features/profile/components/catalog-editor";
 import { createClient } from "@/supabase/client";
 import { getCurrentUser } from "@/supabase/current-user";
 import { useCurrentProfile } from "@/components/providers/current-profile-provider";
@@ -13,7 +12,8 @@ import type { Profile, Review } from "@/supabase/database-types";
 import { initials, externalUrl } from "@/lib/utils";
 import ProfileCompletionCard from "@/features/profile/components/profile-completion-card";
 import { COMPLETION_SECTION, type CompletionItem } from "@/lib/profile-completion";
-import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
+import { formatPhone, PHONE_ERROR } from "@/lib/phone";
+import { PhoneInput } from "@/components/forms/phone-input";
 import TestimonialsEditor from "@/features/testimonials/components/testimonials-editor";
 import ClientsEditor from "@/features/clients/components/clients-editor";
 import { cleanTestimonials, type Testimonial } from "@/features/testimonials/types";
@@ -236,21 +236,16 @@ function OwnerProfilePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, fixHandled]);
 
-  const [typeError, setTypeError] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
   async function saveProfile() {
     if (!profile) return;
-    // Business type is required (once the column exists — see
-    // supabase/migrations/20261022_profiles_business_type.sql).
-    if (editing === "about" && "business_type" in profile && !editForm.business_type) {
-      setTypeError(true);
-      return;
-    }
+    // The business type is no longer asked here: it's chosen per category
+    // of products / services (CatalogEditor). business_type stays as is.
     // A valid mobile number is required (customers call/WhatsApp it).
     let phoneToSave = editForm.phone ?? null;
     if (editing === "basic") {
-      phoneToSave = formatIndianMobile(editForm.phone);
+      phoneToSave = formatPhone(editForm.phone);
       if (!phoneToSave) {
         setPhoneError(PHONE_ERROR);
         return;
@@ -276,8 +271,9 @@ function OwnerProfilePage() {
         clients_served: editForm.clients_served ?? null,
         coverage_area: editForm.coverage_area ?? null,
         social_links: editForm.social_links ?? [],
-        services: editForm.services ?? [],
-        products: editForm.products ?? [],
+        // Rows left without a name (e.g. a new category's empty row) aren't saved.
+        services: (editForm.services ?? []).filter((it) => it?.name?.trim()),
+        products: (editForm.products ?? []).filter((it) => it?.name?.trim()),
         gallery: editForm.gallery ?? [],
         bank_accounts: editForm.bank_accounts ?? [],
         brochure_url: editForm.brochure_url ?? null,
@@ -732,19 +728,6 @@ function OwnerProfilePage() {
         icon={<Briefcase size={16} />}
         onEdit={() => startEdit("about")}
       >
-        {businessTypeLabel(profile.business_type) ? (
-          <span className="mb-2 inline-block rounded-full bg-ink-100 px-2.5 py-1 text-[11px] font-semibold text-ink-700">
-            {businessTypeLabel(profile.business_type)}
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => startEdit("about")}
-            className="mb-2 inline-flex items-center rounded-full border border-dashed border-ink-300 px-2.5 py-1 text-[11px] font-medium text-ink-500"
-          >
-            + Add business type (retailer, wholesaler, service…)
-          </button>
-        )}
         {profile.bio ? (
           <p className="text-sm leading-relaxed text-ink-600">{profile.bio}</p>
         ) : (
@@ -1268,16 +1251,18 @@ function OwnerProfilePage() {
             prefix="nammainfo.in/"
           />
           <div>
-            <InputField
-              label="Mobile number"
-              required
-              placeholder="98765 43210"
+            <label className="mb-1 block text-xs font-medium text-ink-500">
+              Mobile number<span className="ml-0.5 text-red-400">*</span>
+            </label>
+            <PhoneInput
               value={editForm.phone ?? ""}
               onChange={(v) => {
                 setEditForm({ ...editForm, phone: v });
                 if (phoneError) setPhoneError(null);
               }}
-              type="tel"
+              className="overflow-hidden rounded-xl border border-ink-200 bg-white transition"
+              countryClassName="border-r border-ink-200 bg-ink-50 text-sm"
+              inputClassName="px-3 py-2.5 text-sm text-ink-900"
             />
             {phoneError && <p className="mt-1 text-xs text-red-600">{phoneError}</p>}
           </div>
@@ -1300,14 +1285,6 @@ function OwnerProfilePage() {
       {/* About Edit */}
       {editing === "about" && (
         <EditSheet title="Edit About" onClose={() => setEditing(null)}>
-          <BusinessTypePicker
-            value={editForm.business_type}
-            onChange={(v) => {
-              setEditForm({ ...editForm, business_type: v });
-              setTypeError(false);
-            }}
-            error={typeError}
-          />
           <TextareaField
             label="About your business"
             value={editForm.bio ?? ""}
@@ -1394,31 +1371,33 @@ function OwnerProfilePage() {
       {editing === "services" && (
         <EditSheet title="Services & Products" onClose={() => setEditing(null)}>
           <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-ink-500">
+              Put your products and services in categories, and tell us how you offer each one. You can sell products and give services
+              at the same time; review suggestions on your card follow what you pick here.
+            </p>
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-500">Services</p>
-              <ItemListEditor
-                items={(editForm.services ?? []) as { name: string; description?: string; price?: string; category?: string; image_url?: string }[]}
-                onChange={(items) =>
-                  setEditForm({ ...editForm, services: items })
-                }
-                label="service"
-                showCategory
-                showImage
-                profileId={profile.id}
+              <CatalogEditor
+                kind="service"
+                items={editForm.services ?? []}
+                onChange={(items) => setEditForm({ ...editForm, services: items })}
+                businessType={profile.business_type}
+                renderList={(list, setList) => (
+                  <ItemListEditor items={list} onChange={setList} label="service" showImage profileId={profile.id} />
+                )}
               />
             </div>
             <div className="h-px bg-ink-100" />
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-500">Products</p>
-              <ItemListEditor
-                items={(editForm.products ?? []) as { name: string; description?: string; price?: string; category?: string; image_url?: string }[]}
-                onChange={(items) =>
-                  setEditForm({ ...editForm, products: items })
-                }
-                label="product"
-                showCategory
-                showImage
-                profileId={profile.id}
+              <CatalogEditor
+                kind="product"
+                items={editForm.products ?? []}
+                onChange={(items) => setEditForm({ ...editForm, products: items })}
+                businessType={profile.business_type}
+                renderList={(list, setList) => (
+                  <ItemListEditor items={list} onChange={setList} label="product" showImage profileId={profile.id} />
+                )}
               />
             </div>
           </div>

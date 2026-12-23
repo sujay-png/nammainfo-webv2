@@ -16,6 +16,10 @@ export interface ServiceItem {
   price?: string;
   image_url?: string;
   category?: string;
+  /** How this item's category is offered, chosen per category in Services & Products:
+   *  products: retailer | manufacturer | wholesaler | distributor;
+   *  services: service_provider | agency | freelancer. See features/business-type/lib/business-types.ts */
+  role?: string;
 }
 
 export interface GalleryItem {

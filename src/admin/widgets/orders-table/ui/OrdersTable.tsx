@@ -1,3 +1,4 @@
+import { whatsappDigits } from "@/lib/phone";
 import React from "react";
 import {
   Package,
@@ -114,8 +115,7 @@ export const OrdersTable: React.FC<OrdersTableProps> = ({
 
   const getCleanPhone = (phone?: string | null) => {
     if (!phone) return null;
-    const clean = phone.replace(/[^0-9]/g, "");
-    return clean.length === 10 ? `91${clean}` : clean;
+    return whatsappDigits(phone);
   };
 
   return (

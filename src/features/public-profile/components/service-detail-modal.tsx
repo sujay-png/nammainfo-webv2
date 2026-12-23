@@ -1,5 +1,6 @@
 "use client";
 
+import { telHref } from "@/lib/phone";
 import Image from "next/image";
 import { MessageCircle, Phone, X } from "lucide-react";
 
@@ -103,7 +104,7 @@ export default function ServiceDetailModal({
           </a>
         ) : phone ? (
           <a
-            href={`tel:${phone}`}
+            href={telHref(phone)}
             className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--foreground)] py-3.5 text-sm font-semibold text-[var(--background)] transition hover:opacity-90"
           >
             <Phone size={18} />

@@ -142,7 +142,7 @@ export default function UserManualContent() {
           <Steps>
             <Step title="Open nammainfo.in">On your phone or computer, tap <strong>Get your card</strong>.</Step>
             <Step title="Choose Create account">Make sure <strong>Create account</strong> is selected at the top.</Step>
-            <Step title="Enter your email, mobile number and a password">Your <strong>mobile number</strong> is required: customers call and WhatsApp you on it. Type the 10 digits; +91 is added for you. The password needs at least 6 characters. The coloured bar under the password shows how strong it is. Tap the eye icon to see what you typed.</Step>
+            <Step title="Enter your email, mobile number and a password">Your <strong>mobile number</strong> is required: customers call and WhatsApp you on it. Numbers from every country work. The country (flag and code, like 🇮🇳 +91) is picked for you from your phone&apos;s settings; tap it to choose another country, or just paste the full number with its + code and the country changes by itself. The password needs at least 6 characters. The coloured bar under the password shows how strong it is. Tap the eye icon to see what you typed.</Step>
             <Step title="Tap Create my card">If you see <strong>Check your email</strong>, open the email from Namma Info and tap the link inside. This proves the email address is yours.</Step>
             <Step title="Claim your URL">In the short setup that follows, the last step asks for your link. The first box always says <strong>nammainfo.in/</strong> and can&apos;t be changed; type your name in the second box, for example <em>shenoyhardware</em>. Small letters, numbers and dashes only. You&apos;ll see <strong>Available</strong> or <strong>Already taken</strong>.</Step>
           </Steps>
@@ -196,7 +196,7 @@ export default function UserManualContent() {
                 <tr><td>That email and password don&apos;t match our records</td><td>The email or password is wrong</td><td>Check for typing mistakes, or use Forgot password</td></tr>
                 <tr><td>An account with that email already exists</td><td>You already signed up with this email</td><td>Tap <strong>Sign in</strong> instead</td></tr>
                 <tr><td>Please confirm your email first</td><td>You haven&apos;t tapped the link in the welcome email</td><td>Open the email, tap the link, then sign in</td></tr>
-                <tr><td>Enter a valid 10-digit mobile number</td><td>The mobile number is missing or has a typo</td><td>Type your 10-digit number, for example 98765 43210</td></tr>
+                <tr><td>Enter a valid mobile number for the selected country</td><td>The number is missing, has a typo, or the wrong country is selected</td><td>Check the flag next to the box. For India type 98765 43210; for another country pick it, or type the number with its code, for example +44 7400 123456</td></tr>
                 <tr><td>Couldn&apos;t connect to Namma Info</td><td>Your phone is offline, or your Wi-Fi or office network is blocking us</td><td>Try again; if it keeps happening, switch to mobile data</td></tr>
                 <tr><td>Too many attempts</td><td>Several tries in a short time</td><td>Wait one minute, then try again</td></tr>
               </tbody>
@@ -272,10 +272,6 @@ export default function UserManualContent() {
         <Sub id="profile-about" title="Step 3: About your business">
           <p>Tap the pencil on <strong>About</strong>. This is the most important section for customers.</p>
           <Steps>
-            <Step title="What best describes your business?">
-              Pick one: Retailer / Shop, Wholesaler, Distributor / Dealer, Manufacturer / Maker, Service provider, Agency / Consultant or
-              Freelancer. Namma Info uses this to write review suggestions that fit what you actually do.
-            </Step>
             <Step title="About your business">
               Two or three sentences: what you sell or do, where, and since when. For example: <em>&ldquo;Paint and hardware store in Kadri,
               Mangaluru since 2009…&rdquo;</em>
@@ -287,7 +283,7 @@ export default function UserManualContent() {
           </Steps>
           <Screens
             shots={[
-              { src: img("edit-about"), title: "Edit About (top)", caption: "Business type, description and address." },
+              { src: img("edit-about"), title: "Edit About (top)", caption: "Description and address." },
               { src: img("edit-about-2"), title: "Edit About (bottom)", caption: "Maps link, coverage area, years, clients, GST." },
             ]}
           />
@@ -297,10 +293,15 @@ export default function UserManualContent() {
           <Steps>
             <Step>Tap the pencil on <strong>Services &amp; Products</strong>.</Step>
             <Step>Tap <strong>Add service</strong> for work you do (for example <em>Colour matching</em>), or <strong>Add product</strong> for things you sell (for example <em>Interior wall paint</em>).</Step>
-            <Step>For each one add a name, a one-line description, an optional price, and an optional photo and category. Photos show on your page for both services and products. Categories (for example <em>Paints</em>, <em>Hardware</em>) group items on your page.</Step>
+            <Step title="Make a category">Under Services or Products, type a category name, for example <em>Laptops</em> or <em>IT support</em>, and tap <strong>Add category</strong>. Categories group items on your page. Items without a category sit in <strong>Other products</strong> / <strong>Other services</strong>.</Step>
+            <Step title="How do you offer these?">Each category asks this once. For products: <strong>We sell them</strong>, <strong>We make them</strong>, <strong>We sell in bulk</strong> or <strong>Authorised dealer</strong>. For services: <strong>Our team does it</strong>, <strong>We plan or advise</strong> or <strong>I do it myself</strong>. It&apos;s already filled in with the likely answer (a category called <em>Wholesale rice</em> starts on <em>We sell in bulk</em>), so usually you just check it.</Step>
+            <Step>Add the items in each category: a name, a one-line description, an optional price and an optional photo.</Step>
             <Step>Tap <strong>Save changes</strong>.</Step>
           </Steps>
-          <Screens shots={[{ src: img("edit-services"), title: "Services & Products", caption: "Each item has a name, description, price and category." }]} />
+          <Callout kind="info" title="You both sell products and give services?">
+            <p>That&apos;s normal, and you don&apos;t have to pick one. For example an IT company puts <em>Network setup</em> under a service category set to <em>Our team does it</em>, and <em>Laptops</em> under a product category set to <em>We sell them</em>. Review suggestions for each item are then written the right way.</p>
+          </Callout>
+          <Screens shots={[{ src: img("edit-services"), title: "Services & Products", caption: "Categories, how you offer each one, and the items inside." }]} />
           <Callout kind="tip">
             <p>Your services and products also power your <a href="#reviews">Google review suggestions</a>, so describe them in plain words.</p>
           </Callout>
@@ -525,6 +526,13 @@ export default function UserManualContent() {
             their <strong>Saved cards</strong> automatically.
             You and your team don&apos;t see the box on your own cards.
           </p>
+          <p>
+            <strong>Visitors from other countries:</strong> the number box shows a flag and country code. It is set from the
+            visitor&apos;s own phone (a phone from Dubai starts on 🇦🇪 +971, one from London on 🇬🇧 +44). If it is wrong, they tap the
+            flag to pick their country, or type or paste their number with the + code and the country switches by itself. Their number
+            reaches your Contacts with the right country code, so <strong>Call</strong>, <strong>WhatsApp</strong> and{" "}
+            <strong>Save to phone</strong> work straight away.
+          </p>
           <Screens shots={[{ src: img("visitor-popup"), title: "Share your contact details", caption: "Name and number, or scan a business card." }]} />
         </Sub>
 
@@ -684,7 +692,7 @@ export default function UserManualContent() {
           </Steps>
           <Screens
             shots={[
-              { src: img("reviews-suggestions"), title: "Review suggestions", caption: "Written from your business type, products and services." },
+              { src: img("reviews-suggestions"), title: "Review suggestions", caption: "Written from your products, services and how you offer each category." },
               { src: img("reviews-copied"), title: "Copied", caption: "Shows how to paste it on Google." },
             ]}
           />
@@ -694,7 +702,7 @@ export default function UserManualContent() {
           <ul>
             <li>Each review has three short paragraphs: your business and people, the specific service or product, and a recommendation.</li>
             <li>They use your details where you&apos;ve added them: years in business, clients served and your area.</li>
-            <li>A retailer, a manufacturer and a freelancer get differently worded reviews, so they sound natural.</li>
+            <li>Each item is written about the way its category is offered (<em>We sell them</em>, <em>We make them</em>, <em>Our team does it</em>…), so a product you sell and a service you do get differently worded reviews and sound natural.</li>
             <li>The wording changes every time. A phone that already copied an opening line won&apos;t be offered it again for your business, so reviews don&apos;t look copied.</li>
           </ul>
           <Callout kind="warn" title="Good practice">

@@ -4,7 +4,7 @@ Nov 1, 2026 · @Sujay Badiger
 
 ## Overview and architecture
 
-Namma Info is a digital business card for Indian businesses. Each business gets a public card page (`nammainfo.in/<username>`) opened by tapping an NFC card or scanning a QR code. Visitors save the contact, leave their own details, and write a Google review. Owners manage the card, their team and their contacts from a dashboard that installs like an app, and the Namma Info team runs everything from an admin console.
+Namma Info is a digital business card, built for Indian businesses and usable from any country (phone numbers from every country work). Each business gets a public card page (`nammainfo.in/<username>`) opened by tapping an NFC card or scanning a QR code. Visitors save the contact, leave their own details, and write a Google review. Owners manage the card, their team and their contacts from a dashboard that installs like an app, and the Namma Info team runs everything from an admin console.
 
 It is **one Next.js web app** on Vercel, backed by **Supabase**. There is no separate backend service.
 
@@ -43,6 +43,7 @@ Namma Info is one Next.js app on Vercel, backed by one Supabase project. That sp
 | Validation | zod | 4.x | Validates admin API input and environment variables |
 | QR scanning | html5-qrcode | 2.3 | Camera QR scanning in the browser, with image upload fallback |
 | QR generation | qrcode | 1.5 | Generates QR images for cards in the admin console |
+| Phone numbers | libphonenumber-js | 1.13 | Validates and formats numbers from every country (`src/lib/phone.ts`) |
 | Contact files | vcards-js | 2.10 | `Installed but unused: the vCard is hand-built in src/features/save-contact/lib/vcard.ts for iPhone-safe escaping. Safe to remove` |
 | Image cropping | react-easy-crop | 6.2 | Crop profile, logo and cover photos before upload |
 | Hosting | Vercel | n/a | Built for Next.js: preview deploys per branch, ISR caching, edge middleware |
@@ -86,7 +87,7 @@ supabase/migrations/        SQL migrations, run by hand in the Supabase SQL Edit
 | --- | --- | --- |
 | `landing` | The marketing home page with scroll animations | `components/landing-page.tsx`, `hooks/use-scroll-progress.ts` |
 | `onboarding` | 3-step setup after sign-up | `components/onboarding-wizard.tsx` |
-| `business-type` | Business type picker + the one-time "pick your type" popup | `lib/business-types.ts`, `components/business-type-picker.tsx` |
+| `business-type` | How each category of products / services is offered (per-item `role`); the old business-wide type is only a fallback. The picker and popup components are no longer used | `lib/business-types.ts` |
 | `profile` | Owner's profile editor (all sections, photo crop, Google review link) | `components/profile-editor.tsx` |
 | `public-profile` | The public business page, team-member pages, tap counting, review suggestions | `components/public-profile-view.tsx`, `lib/card-lookup.ts`, `components/tap-counter.tsx` |
 | `save-contact` | "Add to Contacts" (vCard) for Android and iPhone | `lib/vcard.ts`, `lib/save-contact.ts` |
@@ -202,31 +203,44 @@ Login is Supabase Auth with email and password. The session lives in cookies (vi
 
 1. `src/components/auth/signup-and-signin-page.tsx` asks for email, **mobile number** and password, then calls `supabase.auth.signUp()` with the number in `options.data.phone` (account metadata). Email links point at `getSiteUrl()` (`src/lib/site-url.ts`), which always returns nammainfo.in, never a Vercel preview.
 2. In the database, the `on_auth_user_created` trigger runs `handle_new_user()`. It creates a `profiles` row (copying the sign-up `phone` into `profiles.phone` since migration `20261104`) and a `cards` row with a starter slug like `user1a2b3c4d`. Slugs must match `^[a-z0-9]{4,32}$`; the function retries if one is taken.
-3. The user lands on `/onboarding` (`src/features/onboarding/components/onboarding-wizard.tsx`). The 3 steps update `profiles` and set `cards.public_slug` to the chosen username. Step 2 is pre-filled with the sign-up number and won't continue without a valid one. Step 3 ("Claim your URL") shows `nammainfo.in/` in a read-only box (not focusable) next to a separate username box.
+3. The user lands on `/onboarding` (`src/features/onboarding/components/onboarding-wizard.tsx`). Step 1 asks only for name, business name and job title (the business-type question moved to Services & Products, per category). The 3 steps update `profiles` and set `cards.public_slug` to the chosen username. Step 2 is pre-filled with the sign-up number and won't continue without a valid one. Step 3 ("Claim your URL") shows `nammainfo.in/` in a read-only box (not focusable) next to a separate username box.
 
 Errors are turned into plain messages by `friendlyAuthError()` in the same file (can't connect, wrong password, unconfirmed email, rate limits).
 
-### Mobile number is required
+### Mobile number is required (any country)
 
-Every owner account must have a valid Indian mobile number, because customers call and WhatsApp it from the card. It is enforced in four places, all using `src/lib/phone.ts`:
+Every owner account must have a valid mobile number, because customers call and WhatsApp it from the card. Since 23 Dec 2026 numbers from **every country** are accepted (before that only Indian numbers were). It is enforced in four places, all using `src/lib/phone.ts` and the shared `PhoneInput` field:
 
 | Where | File | What happens |
 | --- | --- | --- |
-| Sign-up form | `src/components/auth/signup-and-signin-page.tsx` | Required field with +91; invalid numbers are rejected before `signUp()` |
-| Setup step 2 | `src/features/onboarding/components/onboarding-wizard.tsx` | Pre-filled from sign-up; Continue and Launch both check it |
+| Sign-up form | `src/components/auth/signup-and-signin-page.tsx` | Required `PhoneInput`; invalid numbers are rejected before `signUp()` |
+| Setup step 2 | `src/features/onboarding/components/onboarding-wizard.tsx` | Pre-filled from sign-up; Continue and Launch both check it. The PIN box says "PIN / ZIP code" |
 | Edit Profile | `src/features/profile/components/profile-editor.tsx` | "Mobile number" can't be cleared or saved invalid |
 | Older accounts | `src/components/layout/dashboard-shell.tsx` + `src/features/phone-required/components/phone-required-popup.tsx` | If `profiles.phone` is empty: copied from sign-up metadata if present, otherwise a one-time popup that can't be dismissed. Not shown to staff logins |
 
-```ts
-// src/lib/phone.ts — accepts "98765 43210", "+91-98765-43210", "098765 43210"
-export function indianMobileDigits(input) {
-  let d = (input ?? "").replace(/\D/g, "");
-  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
-  else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
-  return /^[6-9]\d{9}$/.test(d) ? d : null;
-}
-// formatIndianMobile() stores one consistent form: "+91 98765 43210"
-```
+### Phone numbers from every country
+
+Library: `libphonenumber-js` (Google's numbering rules; validates and formats every country). Everything goes through `src/lib/phone.ts`; don't parse numbers by hand (no more `length === 10 ? "91" + d`).
+
+| Function | Use it for |
+| --- | --- |
+| `formatPhone(input, country = "IN")` | Validate + the stored form, `"+44 7911 123456"` / `"+91 98765 43210"` (null if invalid). `country` is used only when the input has no + code |
+| `toE164(input)` | `"+447911123456"`, for vCards |
+| `telHref(input)` | `tel:` links that work from any country |
+| `whatsappDigits(input)` | Digits for `https://wa.me/<digits>` |
+| `displayPhone(input)` | Showing any stored number (bare 10-digit legacy contacts show as +91) |
+| `countryOf(input)` | A stored number's country, e.g. so a branch or team member's number typed without a code uses the business's country |
+| `guessCountry()` | Default country: last one picked on this device (`localStorage` `ni_phone_country`), then the phone's time zone (`Asia/Kolkata` → IN, `Europe/London` → GB…), then the browser language region, then IN |
+| `splitInternational(text, prefer?)` | `"+44 7911 123456"` → `{ country: "GB", national: "7911 123456" }`. Shared codes (+1, +44, +7…) keep the selected country, else the main one |
+
+`src/components/forms/phone-input.tsx` (`PhoneInput`) is the one number field used at sign-up, setup, Edit Profile, the add-your-number popup, the visitor "Share your details" form and the contact edit sheet:
+
+- Flag + code button on the left. It is a transparent native `<select>` over the button, so phones show their own country list and nothing gets clipped inside sheets and modals. Common countries first, then all ~245 by name.
+- Typing or pasting `+…` or `00…` switches the country and keeps only the local part in the box; `autoComplete="tel"` lets phone autofill drop in the full international number.
+- On blur the local part is re-spaced (`7911123456` → `7911 123456`).
+- `onChange` gets the full number (`"+44 7911 123456"`) or `""`; validate it with `formatPhone()`.
+
+**Stored forms.** Profiles, team members and branches store `formatPhone()` output. Contacts are normalised by the database function `normalize_phone()` (migration `20261223_global_phone_numbers.sql`): Indian numbers stay 10 bare digits (so old rows, duplicate matching and reports are unchanged), any other number is stored as `+<digits>`. Before that migration a 10-digit international number (Singapore, Norway, Denmark…) lost its code, and a local number typed by a foreign visitor was read as Indian.
 
 ### Networks that block Supabase (the `/sb` route)
 
@@ -304,10 +318,11 @@ Storage buckets: `avatars` (profile, logo, cover, gallery, team photos; public) 
 | `handle_new_user()` | Trigger on `auth.users`: creates the profile and card for every new sign-up |
 | `record_card_tap(p_card_id, p_profile_id)` | Adds 1 to `cards.tap_count` (the anon key can't update `cards`) |
 | `save_card(p_owner_id, p_employee_id?)` / `unsave_card(...)` | Adds or removes a saved card (a business's main card, or one team member's card) for the signed-in user |
-| `submit_contact(...)` | Records a visitor's details (dedupes by phone/email, normalises Indian numbers, rate-limits, checks card-photo tickets) |
+| `submit_contact(...)` | Records a visitor's details (dedupes by phone/email, normalises numbers with `normalize_phone()`, rate-limits, checks card-photo tickets) |
 | `submit_branch_contact(p_branch_id, ...)` | Same, from a branch page: checks the branch, puts its id in a transaction-local setting, calls `submit_contact()`. The `contacts_set_branch` trigger stores it |
 | `my_employee_record()`, `update_my_employee_photo(...)`, `team_saved_cards()` | Staff dashboard reads and photo updates |
-| `update_contact_fields(p_contact_id, p_patch)` | Saves a contact's note, label, name, phone or email for the owner or the staff member whose card it was (tidies values like `contacts_guard`; numbers formatted like `submit_contact()`). Returns the row |
+| `update_contact_fields(p_contact_id, p_patch)` | Saves a contact's note, label, name, phone or email for the owner or the staff member whose card it was (tidies values like `contacts_guard`; numbers via `normalize_phone()`). Returns the row |
+| `normalize_phone(p)` | One stored form per number: Indian → 10 bare digits, any other country → `+<digits>`. No + code = India (as before) |
 | `rename_contact_label(p_old, p_new)` | Renames a label on every contact the caller manages; empty `p_new` = back to "New". Returns how many changed |
 | `update_contact_card_photo(...)` | Sets a contact's card photo paths (called by `/api/contacts/[id]/photos` with the service role) |
 | `is_admin()`, `is_staff()`, `is_designer()` | Role checks used inside policies |
@@ -352,6 +367,7 @@ The same pattern guards `employees` (billing fields; adding a member needs a fre
 | `20261029_free_trial_and_milestones.sql` | Trial columns |
 | `20261030_designer_role_and_staff.sql` | `role` column, `is_staff()`, staff read policies |
 | `20261030_security_lockdown.sql` | Guard triggers, `profile_admin_notes`, unique payment ids, `primary_card_count` |
+| `20261223_global_phone_numbers.sql` | `normalize_phone()`; `submit_contact()` and `update_contact_fields()` keep the + country code of foreign numbers |
 | `20261104_testimonials_clients_phone.sql` | `profiles.testimonials` and `profiles.clients` (jsonb arrays with size checks); `handle_new_user()` copies the sign-up phone into `profiles.phone` |
 | `20261123_custom_links_and_greetings.sql` | `profiles.custom_links` (max 3), `profiles.custom_buttons` (max 10), `profiles.greeting_templates` (max 4), jsonb arrays with size checks |
 | `20261213_saved_employee_cards.sql` | `connections.employee_id` + new unique index; `save_card` / `unsave_card` / `update_saved_card_category` take an optional team member; `team_saved_cards()` returns `saved_employee_id` |
@@ -556,7 +572,7 @@ where owner_id = p_owner_id
 - Paths look like `<ownerId>/<employeeId or "owner">/<random>-front.webp`. Storage policies use the folder names: the owner can read everything under their id; an employee reads only their own folder.
 - There is no upload policy at all. Uploads only work through the server's one-time links.
 - Photos are shown through signed URLs that expire after one hour.
-- `submit_contact()` normalises numbers ("+91 98450 12345" and "098450 12345" both become `9845012345`), merges repeat visitors by phone or email, and caps new contacts at 60 per business per 10 minutes.
+- `submit_contact()` normalises numbers with `normalize_phone()` ("+91 98450 12345" and "098450 12345" both become `9845012345`; "+44 7911 123456" becomes `+447911123456`), merges repeat visitors by phone or email, and caps new contacts at 60 per business per 10 minutes.
 - The `contacts_guard` trigger lets the owner fix the name, number and email, but not who the contact belongs to or its photo paths. The one allowed change of `employee_id` is to `NULL`: deleting a team member sets it to `NULL` (`ON DELETE SET NULL`), so their contacts move to the owner's own list. Before `20261201` the guard refused that and deleting any member with contacts failed.
 
 ### Contacts screen (`saved-cards-and-contacts.tsx`)
@@ -648,7 +664,7 @@ The biggest friction in asking for a Google review is the blank text box: custom
 | Piece | Where | Job |
 | --- | --- | --- |
 | Generator | `generateReviewSuggestions()` in `src/features/public-profile/components/public-profile-view.tsx` | Builds 4 reviews for the business, or for one tab (a service or product category, or all services / all products) |
-| Angle | `reviewRole()`, `rolePacks()` (same file) | Picks retailer, manufacturer, wholesaler, distributor, service, agency, freelancer or neutral wording |
+| Angle | `reviewRole()`, `rolePacks()` (same file) | Picks retailer, manufacturer, wholesaler, distributor, service, agency, freelancer or neutral wording, **per item** from its `role` |
 | Clean-up | `tidy()`, `shortBizName()`, `placeName()`, `descSentence()` | Removes dashes, "Pvt Ltd", vague areas like "All India"; reuses the owner's own description |
 | Copy + guide | `copyText()`, `ReviewCopiedSheet` (same file) | Clipboard with a fallback for in-app browsers; a sheet showing "now paste it on Google" |
 | Google link | `googleReviewUrl()` in `src/lib/utils.ts` | Turns a `ChIJ…` Place ID into the direct "write a review" URL |
@@ -663,16 +679,31 @@ Each review has three paragraphs:
 2. **The product or service:** a main line, the owner's own description reused ("It was just as they describe it: …"), and one or two details.
 3. **The recommendation**, then a short closer.
 
-Inputs come from the profile: business name (sometimes shortened), owner's first name, `business_type`, services, products, categories, `years_in_business`, `clients_served` and `coverage_area`.
+Inputs come from the profile: business name (sometimes shortened), owner's first name, services and products with their categories and `role`, `years_in_business`, `clients_served` and `coverage_area`. `business_type` is only used for items that have no `role` yet (saved before 23 Dec 2026).
 
 ```ts
-const role = reviewRole(businessType, item.kind); // e.g. "retailer"
+const role = reviewRole(businessType, item.kind, item.role); // e.g. "retailer"
 const pack = packs[role];
 const p1 = [pack.open[oi](b1, s), midPool[mi]];   // opening + people
 const p2 = [pickFresh(pack.main, ...)(s)];        // the item itself
 const p3 = [pickFresh(pack.rec, ...)(b3, s)];     // recommendation
 const text = [p1, p2, p3].map(p => tidy(p.join(" "))).join("\n\n");
 ```
+
+### How each category is offered (per-category type, since 23 Dec 2026)
+
+Businesses used to pick **one** type ("Retailer", "Service provider"…) at setup. Many do both: an IT company gives services *and* sells laptops, and had to pick one, so half its review suggestions were worded wrong. Now the question is asked **per category** in Profile → Services & Products, and nowhere else (removed from setup step 1, Edit About and the dashboard popup).
+
+| Piece | Where | Job |
+| --- | --- | --- |
+| Editor | `src/features/profile/components/catalog-editor.tsx` (`CatalogEditor`) | Shows services / products as categories. Each category has **How do you offer these?** chips, rename, remove (items move to "Other") and **Add category**. Item rows are the existing `ItemListEditor` (passed in as `renderList`) |
+| Options + defaults | `src/features/business-type/lib/business-types.ts` | `PRODUCT_ROLES` (retailer, manufacturer, wholesaler, distributor), `SERVICE_ROLES` (service_provider, agency, freelancer), `suggestRole()`, `itemRole()` |
+| Storage | `ServiceItem.role` in `profiles.services` / `profiles.products` (jsonb) | Every item carries its category's role, so the public page needs nothing extra. No migration |
+| Reviews | `reviewRole(businessType, kind, item.role)` | Item role wins; else `profiles.business_type` if it fits the kind; else neutral wording |
+
+`suggestRole(kind, categoryName, items, businessType)` fills the chips for a new category so most people never touch them: a hint in the name (`/wholesale|bulk/` → wholesaler, `/manufactur|handmade|factory/` → manufacturer, `/dealer|distribut|authori[sz]ed/` → distributor, `/consult|advis|agency/` → agency), else the role they use most for that kind, else the old `business_type` if it fits, else retailer / service_provider.
+
+Saving drops rows with an empty name (a new category starts with one empty row). Branch-specific lists (`branch-items-editor.tsx`) keep `role` on items copied from the main list; new branch items fall back as above.
 
 ### Keeping reviews from looking copy-pasted
 

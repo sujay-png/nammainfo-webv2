@@ -1,5 +1,6 @@
 "use client";
 
+import { whatsappDigits } from "@/lib/phone";
 import { useState } from "react";
 import { Check, Copy, KeyRound, Loader2, MessageCircle, RefreshCw, ShieldOff, ShieldCheck } from "lucide-react";
 import Sheet, { ui } from "@/components/ui/sheet";
@@ -88,8 +89,7 @@ export default function EmployeeLoginAccess({
   const shareText = done
     ? `Hi ${employee.name}, your Namma Info login is ready.\n\nLogin: ${loginUrl}\nEmail: ${done.email}\nPassword: ${done.password}\n\nYou can change the password in Settings after logging in.`
     : "";
-  const waNumber = (employee.phone ?? "").replace(/[^0-9]/g, "");
-  const waHref = `https://wa.me/${waNumber.length >= 10 ? (waNumber.length === 10 ? `91${waNumber}` : waNumber) : ""}?text=${encodeURIComponent(shareText)}`;
+  const waHref = `https://wa.me/${whatsappDigits(employee.phone) ?? ""}?text=${encodeURIComponent(shareText)}`;
 
   const smallBtn =
     "inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-medium text-[var(--foreground)] transition hover:bg-[var(--muted)] disabled:opacity-50";

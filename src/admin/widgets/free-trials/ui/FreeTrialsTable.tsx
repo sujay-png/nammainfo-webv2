@@ -1,5 +1,6 @@
 "use client";
 
+import { whatsappDigits } from "@/lib/phone";
 import React, { useState } from "react";
 import {
   Clock,
@@ -325,8 +326,8 @@ export const FreeTrialsTable: React.FC<FreeTrialsTableProps> = ({
                   const noteText = getNote(company);
 
                   // WhatsApp clean URL
-                  const rawPhone = company.phone ? company.phone.replace(/[^0-9]/g, "") : null;
-                  const waUrl = rawPhone ? `https://wa.me/${rawPhone.startsWith("91") ? rawPhone : `91${rawPhone}`}` : null;
+                  const waDigits = whatsappDigits(company.phone);
+                  const waUrl = waDigits ? `https://wa.me/${waDigits}` : null;
 
                   return (
                     <tr

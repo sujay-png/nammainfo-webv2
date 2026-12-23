@@ -22,7 +22,8 @@ import { createClient } from "@/supabase/client";
 import { flushPendingSaves } from "@/features/saved-cards/services/saved-cards.service";
 import { showInstallAfterLogin } from "@/features/install-app/components/add-to-home-screen-popup";
 import { getSiteUrl } from "@/lib/site-url";
-import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
+import { formatPhone, PHONE_ERROR } from "@/lib/phone";
+import { PhoneInput } from "@/components/forms/phone-input";
 
 /* ------------------------------------------------------------------ */
 /*  Hero: a floating "physical" NFC card — always dark, so it reads     */
@@ -254,7 +255,7 @@ function SignUpForm() {
 
       if (mode === "signup") {
         // Mobile number is required for every new account.
-        const mobile = formatIndianMobile(phone);
+        const mobile = formatPhone(phone);
         if (!mobile) {
           setError(PHONE_ERROR);
           setLoading(false);
@@ -455,16 +456,13 @@ function SignUpForm() {
 
             {isSignup && (
               <Field label="Mobile number" icon={<Phone size={18} strokeWidth={1.7} />}>
-                <span className="pl-3 text-[15px] text-[var(--muted-foreground)]">+91</span>
-                <input
-                  type="tel"
+                <PhoneInput
                   required
-                  autoComplete="tel-national"
-                  inputMode="numeric"
-                  placeholder="98765 43210"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className={`${inputClass} pl-2`}
+                  onChange={setPhone}
+                  className="min-w-0 flex-1 self-stretch"
+                  countryClassName="pl-2"
+                  inputClassName={`${inputClass} pl-2`}
                 />
               </Field>
             )}

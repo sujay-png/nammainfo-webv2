@@ -19,6 +19,7 @@
     "@vercel/functions": "^3.12.0",
     "clsx": "^2.1.1",
     "html5-qrcode": "^2.3.8",
+    "libphonenumber-js": "^1.13.19",
     "lucide-react": "^0.453.0",
     "next": "14.2.15",
     "pdfkit": "^0.21.0",

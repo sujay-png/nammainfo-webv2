@@ -1,5 +1,6 @@
 "use client";
 
+import { whatsappDigits } from "@/lib/phone";
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
@@ -1112,7 +1113,7 @@ export const CampaignDashboardView: React.FC = () => {
                     <div className="flex items-center gap-2 mt-0.5">
                       {selectedReferral.phone ? (
                         <a
-                          href={`https://wa.me/91${selectedReferral.phone.replace(/[^0-9]/g, "").slice(-10)}`}
+                          href={`https://wa.me/${whatsappDigits(selectedReferral.phone) ?? ""}`}
                           target="_blank"
                           rel="noreferrer"
                           className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1"

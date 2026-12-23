@@ -1,5 +1,6 @@
 "use client";
 
+import { telHref, whatsappDigits } from "@/lib/phone";
 import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -2370,9 +2371,9 @@ export function PartnerDashboardView() {
             {/* Quick actions */}
             {(() => {
               const digits = (selectedUser.phone || "").replace(/\D/g, "");
-              const waNumber = digits.length === 10 ? `91${digits}` : digits;
+              const waNumber = whatsappDigits(selectedUser.phone);
               const actions = [
-                { label: "Call", Icon: Phone, href: digits ? `tel:${selectedUser.phone}` : null },
+                { label: "Call", Icon: Phone, href: digits ? telHref(selectedUser.phone) : null },
                 { label: "WhatsApp", Icon: MessageSquare, href: waNumber ? `https://wa.me/${waNumber}` : null },
                 { label: "Email", Icon: Mail, href: selectedUser.email ? `mailto:${selectedUser.email}` : null },
               ];

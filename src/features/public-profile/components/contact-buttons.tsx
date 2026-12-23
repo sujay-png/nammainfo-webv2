@@ -1,5 +1,6 @@
 "use client";
 
+import { telHref } from "@/lib/phone";
 import { externalUrl } from "@/lib/utils";
 import { Phone, Mail, Globe, Share2 } from "lucide-react";
 import type { Profile } from "@/supabase/database-types";
@@ -54,7 +55,7 @@ export default function ContactButtons({
   return (
     <div className="grid grid-cols-4 gap-2.5">
       {profile.phone && (
-        <Action href={`tel:${profile.phone}`} label="Call" icon={<Phone size={18} />} />
+        <Action href={telHref(profile.phone)} label="Call" icon={<Phone size={18} />} />
       )}
       {profile.email && (
         <Action href={`mailto:${profile.email}`} label="Email" icon={<Mail size={18} />} />

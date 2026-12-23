@@ -1,5 +1,6 @@
 "use client";
 
+import { telHref } from "@/lib/phone";
 import VisitorDetailsGate from "@/features/contacts/components/visitor-details-popup";
 import AutoSaveCard from "@/features/saved-cards/components/auto-save-card";
 import { useState, useMemo, useEffect } from "react";
@@ -231,7 +232,7 @@ export default function EmployeeProfileView({
       <div className="mt-4 grid grid-cols-3 gap-2 px-5">
         {employee.phone && (
           <a
-            href={`tel:${employee.phone}`}
+            href={telHref(employee.phone)}
             className="flex flex-col items-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 transition hover:shadow-card"
           >
             <Phone size={18} className="text-[var(--foreground)]" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { countryOf, displayPhone, formatPhone } from "@/lib/phone";
 import EmployeeGate from "@/components/auth/owner-or-employee-gate";
 
 import { useEffect, useState, useCallback } from "react";
@@ -166,7 +167,7 @@ function OwnerTeamPage() {
           name: newEmp.name.trim(),
           designation: newEmp.designation.trim(),
           email: newEmp.email.trim() || null,
-          phone: newEmp.phone.trim() || null,
+          phone: tidyPhone(newEmp.phone, profile?.phone),
           slug,
           ...(newEmp.branch_id ? { branch_id: newEmp.branch_id } : {}),
           is_premium: true,
@@ -278,7 +279,7 @@ function OwnerTeamPage() {
           name: editingEmp.name.trim(),
           designation: editingEmp.designation.trim(),
           email: editingEmp.email?.trim() || null,
-          phone: editingEmp.phone?.trim() || null,
+          phone: tidyPhone(editingEmp.phone, profile?.phone),
           ...(branches.length > 0 || editingEmp.branch_id ? { branch_id: editingEmp.branch_id || null } : {}),
         })
         .eq("id", editingEmp.id)
@@ -756,7 +757,7 @@ function OwnerTeamPage() {
                   {emp.phone && (
                     <span className="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2 py-1 text-[10px] text-[var(--muted-foreground)]">
                       <Phone size={10} />
-                      {emp.phone}
+                      {displayPhone(emp.phone)}
                     </span>
                   )}
                 </div>
@@ -1210,4 +1211,11 @@ function BranchSelect({
 
 export default function TeamPage() {
   return <EmployeeGate owner={<OwnerTeamPage />} employee={null} />;
+}
+
+/** International format when it's a valid number (no +code = the business's own country), as typed otherwise. */
+function tidyPhone(v: string | null | undefined, ownerPhone?: string | null): string | null {
+  const t = (v ?? "").trim();
+  if (!t) return null;
+  return formatPhone(t, countryOf(ownerPhone) ?? "IN") ?? t;
 }

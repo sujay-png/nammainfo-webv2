@@ -6,7 +6,7 @@ import { Camera, Check, Link2, Loader2, RotateCcw, Star, X } from "lucide-react"
 import type { Profile, ServiceItem } from "@/supabase/database-types";
 import { COVER_IMAGE, SQUARE_PHOTO_IMAGE, ImageProcessError } from "@/lib/images/process-image";
 import { deleteProfileImage, uploadProfileImage } from "@/lib/images/profile-media";
-import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
+import { countryOf, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { initials } from "@/lib/utils";
 import { emptyDraft, isValidSlug, toSlug, type Branch, type BranchDraft } from "../types";
 import { createBranch, updateBranch } from "../services/branches.service";
@@ -158,12 +158,14 @@ export default function BranchEditor({
 
     let phone = d.phone;
     let whatsapp = d.whatsapp;
+    // Numbers typed without a +code are read in the business's own country.
+    const home = countryOf(profile.phone) ?? "IN";
     if (phone?.trim()) {
-      phone = formatIndianMobile(phone) ?? (/^\+?[0-9 ()-]{6,20}$/.test(phone.trim()) ? phone.trim() : null);
+      phone = formatPhone(phone, home) ?? (/^\+?[0-9 ()-]{6,20}$/.test(phone.trim()) ? phone.trim() : null);
       if (!phone) return setError(`Phone: ${PHONE_ERROR}`);
     }
     if (whatsapp?.trim()) {
-      whatsapp = formatIndianMobile(whatsapp);
+      whatsapp = formatPhone(whatsapp, home);
       if (!whatsapp) return setError(`WhatsApp: ${PHONE_ERROR}`);
     }
     if (d.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) {
@@ -380,7 +382,7 @@ export default function BranchEditor({
                 inputMode="tel"
                 value={d.phone ?? ""}
                 onChange={(e) => set("phone", e.target.value)}
-                placeholder={profile.phone ?? "+91 98765 43210"}
+                placeholder={profile.phone ?? "+91 98765 43210 (any country)"}
                 className={inputCls}
               />
             </Labeled>

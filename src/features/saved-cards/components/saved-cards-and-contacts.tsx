@@ -1,5 +1,7 @@
 "use client";
 
+import { displayPhone, formatPhone as formatPhoneIntl, telHref, whatsappDigits } from "@/lib/phone";
+import { PhoneInput } from "@/components/forms/phone-input";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -65,8 +67,7 @@ type SavedItem = SavedCardSummary & { saved_by: string | null }; // null = me
 type TeamMember = { id: string; name: string };
 
 function waLink(phone: string) {
-  const d = phone.replace(/[^0-9]/g, "");
-  return `https://wa.me/${d.length === 10 ? `91${d}` : d}`;
+  return `https://wa.me/${whatsappDigits(phone) ?? ""}`;
 }
 
 function SavedInner() {
@@ -753,7 +754,7 @@ function SavedInner() {
                 </div>
               </button>
               {c.phone ? (
-                <a href={`tel:${c.phone}`} aria-label={`Call ${c.name}`} className={iconBtn}>
+                <a href={telHref(c.phone)} aria-label={`Call ${c.name}`} className={iconBtn}>
                   <Phone size={16} />
                 </a>
               ) : c.email ? (
@@ -815,8 +816,7 @@ function Dot({ category }: { category: string }) {
 }
 
 function formatPhone(phone: string | null) {
-  if (!phone) return null;
-  return /^\d{10}$/.test(phone) ? `+91 ${phone.slice(0, 5)} ${phone.slice(5)}` : phone;
+  return phone ? displayPhone(phone) : null;
 }
 
 function FilterRow({ children }: { children: React.ReactNode }) {
@@ -901,11 +901,12 @@ function ContactSheet({
     const name = eName.trim();
     const digits = ePhone.replace(/[^0-9]/g, "");
     const email = eEmail.trim();
-    if (digits && (digits.length < 7 || digits.length > 15)) return setEError("Check the mobile number.");
+    const intl = digits ? formatPhoneIntl(ePhone) : null;
+    if (digits && !intl) return setEError("Check the mobile number and its country.");
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setEError("Check the email address.");
     if (!digits && !email && !contact.card_front_path) return setEError("Add a mobile number or email.");
     setEError(null);
-    onDetails({ name: name || contact.name, phone: digits ? ePhone.trim() : null, email: email || null });
+    onDetails({ name: name || contact.name, phone: intl, email: email || null });
     setEditing(false);
   }
 
@@ -939,7 +940,7 @@ function ContactSheet({
     <Sheet title={contact.name} description={meta} onClose={close}>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {contact.phone && (
-          <a href={`tel:${contact.phone}`} className={actionBtn}>
+          <a href={telHref(contact.phone)} className={actionBtn}>
             <Phone size={17} /> Call
           </a>
         )}
@@ -1015,7 +1016,13 @@ function ContactSheet({
           </label>
           <label className="mt-3 block">
             <span className={ui.label}>Mobile number</span>
-            <input value={ePhone} onChange={(e) => setEPhone(e.target.value)} inputMode="tel" placeholder="98450 12345" className={ui.input} />
+            <PhoneInput
+              value={ePhone}
+              onChange={setEPhone}
+              className="h-11 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)] focus-within:border-[var(--muted-foreground)]"
+              countryClassName="border-r border-[var(--border)] bg-[var(--muted)] pr-2.5"
+              inputClassName="px-3 text-[15px] text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]"
+            />
           </label>
           {(!contact.phone && contact.email) ? (
           <label className="mt-3 block">

@@ -1,3 +1,4 @@
+import { whatsappDigits } from "@/lib/phone";
 import type { GreetingTemplate } from "../types";
 
 /** Who is sending: the owner, or a team member (with their own name and card). */
@@ -66,10 +67,9 @@ export function templateMessage(
   return parts.join("\n\n");
 }
 
-/** wa.me link with the message ready; Indian 10-digit numbers get +91. */
+/** wa.me link with the message ready; works for any country (bare 10-digit numbers are Indian). */
 export function whatsappUrl(phone: string, text: string): string {
-  const d = phone.replace(/[^0-9]/g, "");
-  const n = d.length === 10 ? `91${d}` : d.replace(/^0+/, "");
+  const n = whatsappDigits(phone) ?? "";
   return `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
 }
 

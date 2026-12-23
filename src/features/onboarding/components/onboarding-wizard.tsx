@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/supabase/client";
-import BusinessTypePicker from "@/features/business-type/components/business-type-picker";
 import {
   ArrowRight,
   Loader2,
@@ -16,7 +15,8 @@ import {
   MapPin,
 } from "lucide-react";
 import { showInstallAfterLogin } from "@/features/install-app/components/add-to-home-screen-popup";
-import { formatIndianMobile, PHONE_ERROR } from "@/lib/phone";
+import { formatPhone, PHONE_ERROR } from "@/lib/phone";
+import { PhoneInput } from "@/components/forms/phone-input";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -139,7 +139,7 @@ export default function OnboardingPage() {
   }
 
   async function handleSubmit() {
-    if (!formatIndianMobile(form.phone)) {
+    if (!formatPhone(form.phone)) {
       setStep(2);
       setPhoneError(PHONE_ERROR);
       return;
@@ -181,7 +181,7 @@ export default function OnboardingPage() {
           owner_name: form.owner_name.trim(),
           business_name: form.business_name.trim() || null,
           job_title: form.job_title.trim() || null,
-          phone: formatIndianMobile(form.phone),
+          phone: formatPhone(form.phone),
           email: form.email.trim() || null,
           website: form.website.trim() || null,
           address: form.address.trim() || null,
@@ -290,20 +290,14 @@ export default function OnboardingPage() {
                 value={form.job_title}
                 onChange={(v) => updateField("job_title", v)}
               />
-              <div className="pt-2">
-                <BusinessTypePicker
-                  value={form.business_type}
-                  onChange={(v) => updateField("business_type", v)}
-                />
-              </div>
             </div>
 
             <button
               onClick={() => {
-                if (!form.owner_name.trim() || !form.business_type) return;
+                if (!form.owner_name.trim()) return;
                 setStep(2);
               }}
-              disabled={!form.owner_name.trim() || !form.business_type}
+              disabled={!form.owner_name.trim()}
               className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-ink-950 py-3.5 text-sm font-semibold text-white transition hover:bg-ink-800 disabled:opacity-40"
             >
               Continue
@@ -324,16 +318,16 @@ export default function OnboardingPage() {
 
             <div className="space-y-3">
               <div>
-                <InputField
-                  icon={<Phone size={16} />}
-                  placeholder="Mobile number *"
+                <PhoneInput
+                  required
                   value={form.phone}
                   onChange={(v) => {
                     updateField("phone", v);
                     if (phoneError) setPhoneError(null);
                   }}
-                  type="tel"
-                  required
+                  className="rounded-2xl border border-ink-200 bg-white transition focus-within:border-ink-400 focus-within:ring-1 focus-within:ring-ink-400"
+                  countryClassName="pl-4 text-sm"
+                  inputClassName="py-3.5 pl-1 pr-4 text-sm placeholder:text-ink-300"
                 />
                 {phoneError && <p className="mt-1.5 px-1 text-xs text-red-500">{phoneError}</p>}
               </div>
@@ -357,7 +351,7 @@ export default function OnboardingPage() {
                   onChange={(v) => updateField("city", v)}
                 />
                 <InputField
-                  placeholder="PIN Code"
+                  placeholder="PIN / ZIP code"
                   value={form.pincode}
                   onChange={(v) => updateField("pincode", v)}
                 />
@@ -373,7 +367,7 @@ export default function OnboardingPage() {
               </button>
               <button
                 onClick={() => {
-                  if (!formatIndianMobile(form.phone)) {
+                  if (!formatPhone(form.phone)) {
                     setPhoneError(PHONE_ERROR);
                     return;
                   }

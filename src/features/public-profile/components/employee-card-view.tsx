@@ -1,5 +1,6 @@
 "use client";
 
+import { telHref } from "@/lib/phone";
 import Link from "next/link";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
 import Image from "next/image";
@@ -131,7 +132,7 @@ export default function EmployeeCardView({
       <div className="grid grid-cols-3 gap-2 px-4">
         {employee.phone && (
           <a
-            href={`tel:${employee.phone}`}
+            href={telHref(employee.phone)}
             className="flex flex-col items-center gap-1.5 rounded-2xl border border-ink-100 bg-white p-3.5 text-center transition hover:shadow-card"
           >
             <Phone size={18} className="text-ink-700" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayPhone, telHref } from "@/lib/phone";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Bookmark, Check, ChevronRight, Copy, ExternalLink, Phone, Share2, UserRound } from "lucide-react";
@@ -131,12 +132,12 @@ export default function EmployeeHome() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-medium">{c.name}</p>
                   <p className="truncate text-[13px] tabular-nums text-[var(--muted-foreground)]">
-                    {(c.phone && /^\d{10}$/.test(c.phone) ? `+91 ${c.phone.slice(0, 5)} ${c.phone.slice(5)}` : c.phone) || c.email || "Business card photo"} · {formatDistanceToNow(c.last_seen_at)}
+                    {(c.phone && displayPhone(c.phone)) || c.email || "Business card photo"} · {formatDistanceToNow(c.last_seen_at)}
                   </p>
                 </div>
                 {c.phone && (
                   <a
-                    href={`tel:${c.phone}`}
+                    href={telHref(c.phone)}
                     aria-label={`Call ${c.name}`}
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-[var(--foreground)] transition hover:bg-[var(--muted)]"
                   >
