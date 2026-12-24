@@ -130,7 +130,7 @@ export function AffiliateProgramSettings({
         {loading ? (
           <div className="flex items-center gap-3 py-1 text-xs text-[var(--muted-foreground)]">
             <Loader2 size={15} className="animate-spin shrink-0" />
-            <span>Checking affiliate status...</span>
+            <span>Checking partner status...</span>
           </div>
         ) : status === "approved" ? (
           <div className="space-y-3">
@@ -142,7 +142,7 @@ export function AffiliateProgramSettings({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium text-[var(--foreground)]">
-                      Affiliate Partner Program
+                      Partner Program
                     </p>
                     <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--foreground)]">
                       <CheckCircle2 size={10} />
@@ -184,7 +184,7 @@ export function AffiliateProgramSettings({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-medium text-[var(--foreground)]">
-                  Affiliate Partner Program
+                  Partner Program
                 </p>
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--muted-foreground)]">
                   PENDING REVIEW
@@ -204,7 +204,7 @@ export function AffiliateProgramSettings({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-medium text-[var(--foreground)]">
-                    Affiliate Partner Program
+                    Partner Program
                   </p>
                   <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--muted-foreground)]">
                     NOT APPROVED
@@ -224,7 +224,7 @@ export function AffiliateProgramSettings({
               className="flex w-full items-center justify-center gap-2 rounded-[5px] border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--accent)] cursor-pointer"
             >
               <Handshake size={14} />
-              <span>Re-apply for Affiliate Program</span>
+              <span>Re-apply for Partner Program</span>
             </button>
           </div>
         ) : (
@@ -238,7 +238,7 @@ export function AffiliateProgramSettings({
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-[var(--foreground)]">
-                Join Affiliate Program
+                Join Partner Program
               </p>
               <p className="text-xs text-[var(--muted-foreground)]">
                 Become a Namma Info Partner and earn on referrals
@@ -267,7 +267,7 @@ export function AffiliateProgramSettings({
                 </div>
                 <div>
                   <h3 className="font-headline text-sm font-bold text-[var(--foreground)]">
-                    Join Namma Info Affiliate Program
+                    Join Namma Info Partner Program
                   </h3>
                   <p className="text-[11px] text-[var(--muted-foreground)]">
                     {variant === "employee"

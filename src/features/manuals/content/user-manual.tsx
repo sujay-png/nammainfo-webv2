@@ -142,7 +142,7 @@ export default function UserManualContent() {
           <Steps>
             <Step title="Open nammainfo.in">On your phone or computer, tap <strong>Get your card</strong>.</Step>
             <Step title="Choose Create account">Make sure <strong>Create account</strong> is selected at the top.</Step>
-            <Step title="Enter your email, mobile number and a password">Your <strong>mobile number</strong> is required: customers call and WhatsApp you on it. Numbers from every country work. The country (flag and code, like 🇮🇳 +91) is picked for you from your phone&apos;s settings; tap it to choose another country, or just paste the full number with its + code and the country changes by itself. The password needs at least 6 characters. The coloured bar under the password shows how strong it is. Tap the eye icon to see what you typed.</Step>
+            <Step title="Enter your email, mobile number and a password">Your <strong>mobile number</strong> is required: customers call and WhatsApp you on it. Numbers from every country work. The country (flag and code, like 🇮🇳 +91) is picked for you from your phone&apos;s settings; tap it and type a country name (for example <em>dubai</em> or <em>germany</em>) or a code (<em>44</em>) to find another country, or just paste the full number with its + code and the country changes by itself. The password needs at least 6 characters. The coloured bar under the password shows how strong it is. Tap the eye icon to see what you typed.</Step>
             <Step title="Tap Create my card">If you see <strong>Check your email</strong>, open the email from Namma Info and tap the link inside. This proves the email address is yours.</Step>
             <Step title="Claim your URL">In the short setup that follows, the last step asks for your link. The first box always says <strong>nammainfo.in/</strong> and can&apos;t be changed; type your name in the second box, for example <em>shenoyhardware</em>. Small letters, numbers and dashes only. You&apos;ll see <strong>Available</strong> or <strong>Already taken</strong>.</Step>
           </Steps>
@@ -529,7 +529,7 @@ export default function UserManualContent() {
           <p>
             <strong>Visitors from other countries:</strong> the number box shows a flag and country code. It is set from the
             visitor&apos;s own phone (a phone from Dubai starts on 🇦🇪 +971, one from London on 🇬🇧 +44). If it is wrong, they tap the
-            flag to pick their country, or type or paste their number with the + code and the country switches by itself. Their number
+            flag and type their country&apos;s name or code to find it, or type or paste their number with the + code and the country switches by itself. Their number
             reaches your Contacts with the right country code, so <strong>Call</strong>, <strong>WhatsApp</strong> and{" "}
             <strong>Save to phone</strong> work straight away.
           </p>

@@ -235,7 +235,8 @@ Library: `libphonenumber-js` (Google's numbering rules; validates and formats ev
 
 `src/components/forms/phone-input.tsx` (`PhoneInput`) is the one number field used at sign-up, setup, Edit Profile, the add-your-number popup, the visitor "Share your details" form and the contact edit sheet:
 
-- Flag + code button on the left. It is a transparent native `<select>` over the button, so phones show their own country list and nothing gets clipped inside sheets and modals. Common countries first, then all ~245 by name.
+- Flag + code button on the left (`CountryPicker`, same file): the "+" is fixed text, only the code after it changes. It opens a searchable list rendered in a portal (`position: fixed`, `z-[300]`, flips above the field when there's no room below), so it isn't clipped inside sheets and modals. Common countries first, then all ~245 by name, each with flag and code.
+- Search matches country names by word start ("ger" → Germany), common other names (`ALIASES`: "uae", "dubai", "usa", "uk", "ksa"…), and codes ("44", "+971"; for a shared code the common country comes first, +44 → United Kingdom). Arrow keys + Enter pick, Escape closes only the list (it stops the event so a surrounding popup stays open), and the search is cleared every time it closes.
 - Typing or pasting `+…` or `00…` switches the country and keeps only the local part in the box; `autoComplete="tel"` lets phone autofill drop in the full international number.
 - On blur the local part is re-spaced (`7911123456` → `7911 123456`).
 - `onChange` gets the full number (`"+44 7911 123456"`) or `""`; validate it with `formatPhone()`.
