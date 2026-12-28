@@ -6,6 +6,7 @@ import { getCouponRewardAmount, parseDiscountFromCouponCode } from "@/lib/coupon
 import { ORDER_TYPES, type OrderType } from "@/lib/billing/gst";
 import { ensureInvoice } from "@/lib/invoices/service";
 import { emailInvoiceForOrder } from "@/lib/invoices/email";
+import { sendPushToAdmins } from "@/lib/push/send";
 import { waitUntil } from "@vercel/functions";
 
 /**
@@ -340,12 +341,17 @@ export async function fulfillPayment(input: FulfillInput): Promise<FulfillResult
         ? `Extra Team Member Cards (+${cardQuantity})`
         : "Annual Subscription Renewal";
 
+    const title = `${orderLabel}: ${bizName}`;
+    const message = `${bizName} completed ₹${totalAmount.toLocaleString("en-IN")} payment (${cardQuantity} card${cardQuantity === 1 ? "" : "s"}).`;
+    // After the response, so a slow push service never delays the customer.
+    waitUntil(sendPushToAdmins(admin, { title, body: message, url: "/admin", tag: `order-${order.id}` }));
+
     await createStaffNotification(admin, {
       recipientRole: "admin",
       eventType: `payment_${orderType}`,
       severity: orderType === "renewal" ? "info" : "action_required",
-      title: `${orderLabel}: ${bizName}`,
-      message: `${bizName} completed ₹${totalAmount.toLocaleString("en-IN")} payment (${cardQuantity} card${cardQuantity === 1 ? "" : "s"}).`,
+      title,
+      message,
       entityType: "order",
       entityId: order.id,
       profileId: userId,

@@ -2,6 +2,7 @@
 
 import { telHref } from "@/lib/phone";
 import VisitorDetailsGate from "@/features/contacts/components/visitor-details-popup";
+import TapTracker from "@/features/public-profile/components/tap-counter";
 import AutoSaveCard from "@/features/saved-cards/components/auto-save-card";
 import { useState, useMemo, useEffect } from "react";
 import { saveContactFromUrl } from "@/features/save-contact/lib/save-contact";
@@ -110,6 +111,7 @@ export default function EmployeeProfileView({
       className="mx-auto max-w-lg min-h-dvh bg-[var(--background)]"
       style={themeVars as React.CSSProperties}
     >
+      <TapTracker profileId={owner.id} employeeId={employee.id} />
       <VisitorDetailsGate
         ownerId={owner.id}
         employeeId={employee.id}

@@ -11,6 +11,7 @@ import {
   Search,
 } from "lucide-react";
 import { Modal } from "@/admin/shared/ui/Modal";
+import { PushToggle } from "@/features/push/components/push-toggle";
 
 export interface StaffNotificationItem {
   id: string;
@@ -40,6 +41,8 @@ interface StaffNotificationsBellProps {
    * Action Required tab instead.
    */
   excludeActionRequired?: boolean;
+  /** Offer phone/desktop alerts for new orders. Admins only: nobody else is sent them. */
+  orderAlerts?: boolean;
   /** Change `nonce` to reopen the list a notification was opened from (e.g. after closing its details). */
   reopenRequest?: { source: NotificationSource; nonce: number } | null;
 }
@@ -101,6 +104,7 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
   enableSweep = false,
   onSelectNotification,
   excludeActionRequired = false,
+  orderAlerts = false,
   reopenRequest,
 }) => {
   const listKey = listUrl(excludeActionRequired);
@@ -373,6 +377,14 @@ export const StaffNotificationsBell: React.FC<StaffNotificationsBellProps> = ({
                 ))
               )}
             </div>
+
+            {orderAlerts && (
+              <PushToggle
+                label="New order alerts"
+                description="On this device, even when the console is closed"
+                className="px-3"
+              />
+            )}
 
             {notifications.length > 0 && (
               <div className="px-3 py-2 bg-[var(--accent)]/20 flex items-center justify-between text-[11px]">

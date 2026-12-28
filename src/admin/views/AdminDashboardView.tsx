@@ -1,5 +1,6 @@
 "use client";
 
+import { disablePush } from "@/features/push/browser";
 import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -297,6 +298,7 @@ export const AdminDashboardView: React.FC = () => {
 
   // Sign out handler
   const handleSignOut = async () => {
+    await disablePush();
     const supabase = createClient();
     await supabase.auth.signOut();
     router.replace(getLoginUrl());

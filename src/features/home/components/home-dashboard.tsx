@@ -28,6 +28,7 @@ import { getCurrentUser } from "@/supabase/current-user";
 import { formatDistanceToNow, initials } from "@/lib/utils";
 import type { Profile, Card, Review, Employee, Connection } from "@/supabase/database-types";
 import UpgradeToProModal from "@/components/UpgradeToProModal";
+import { UserNotificationsBell } from "@/features/push/components/user-notifications-bell";
 import ProfileCompletionCard from "@/features/profile/components/profile-completion-card";
 import { resolveSavedCards } from "@/features/saved-cards/lib/resolve-saved-cards";
 import { savedKey } from "@/features/saved-cards/services/saved-cards.service";
@@ -658,7 +659,8 @@ function OwnerHomePage() {
   return (
     <div className="mx-auto max-w-lg px-5 py-6 space-y-6">
       {/* Greeting */}
-      <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="font-headline text-xl font-semibold text-[var(--foreground)]">
           {getGreeting()},{" "}
           {profile.owner_name?.split(" ")[0] || "there"}
@@ -666,6 +668,8 @@ function OwnerHomePage() {
         <p className="mt-0.5 font-mono text-xs text-[var(--muted-foreground)]">
           Here&apos;s what&apos;s happening with your business
         </p>
+        </div>
+        <UserNotificationsBell />
       </div>
 
       {/* Stats grid */}

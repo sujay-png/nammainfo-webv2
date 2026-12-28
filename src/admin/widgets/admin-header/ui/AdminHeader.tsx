@@ -41,6 +41,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           title="Admin Alerts"
           enableSweep={true}
           excludeActionRequired
+          orderAlerts
           onSelectNotification={onSelectNotification}
           reopenRequest={reopenNotifications}
         />

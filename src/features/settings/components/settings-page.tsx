@@ -16,7 +16,6 @@ import { countBranches } from "@/features/branches/lib/card-count";
 import {
   LogOut,
   User,
-  Bell,
   Shield,
   HelpCircle,
   ChevronRight,
@@ -35,6 +34,7 @@ import {
 import UpgradeToProModal from "@/components/UpgradeToProModal";
 import { AffiliateProgramSettings } from "@/features/affiliate/components/AffiliateProgramSettings";
 import RenewalModal from "@/components/RenewalModal";
+import { disablePush } from "@/features/push/browser";
 import BuyExtraCardsModal from "@/components/BuyExtraCardsModal";
 import { getMembership } from "@/lib/membership";
 import { useCurrentProfile } from "@/components/providers/current-profile-provider";
@@ -150,6 +150,7 @@ function OwnerSettingsPage() {
   }
 
   async function handleSignOut() {
+    await disablePush();
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/");
@@ -391,11 +392,6 @@ function OwnerSettingsPage() {
             onClick={() => window.dispatchEvent(new Event(SHOW_INSTALL_EVENT))}
           />
         )}
-        <SettingsItem
-          icon={<Bell size={18} />}
-          label="Notifications"
-          onClick={() => {}}
-        />
         <SettingsItem
           icon={<Shield size={18} />}
           label="Privacy"

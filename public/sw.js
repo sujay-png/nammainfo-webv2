@@ -1,6 +1,6 @@
 /* Namma Info service worker.
- * Kept deliberately minimal: it only exists so Android browsers treat the
- * dashboard as an installable app. It does NOT cache anything, so users
+ * Kept deliberately minimal: it makes the dashboard installable and shows
+ * push notifications. It does NOT cache anything, so users
  * always get the latest version and nothing can go stale. */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -17,5 +17,37 @@ self.addEventListener("fetch", (event) => {
           { headers: { "Content-Type": "text/html; charset=utf-8" } }
         )
     )
+  );
+});
+
+// Alerts sent by src/lib/push/send.ts. Arrive even when the site is closed.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch {}
+  // Always show something: phones withdraw permission after silent pushes.
+  event.waitUntil(
+    self.registration.showNotification(message.title || "Namma Info", {
+      body: message.body || "",
+      icon: "/icons/icon-192.png",
+      tag: message.tag,
+      renotify: Boolean(message.tag),
+      data: { url: message.url || "/" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "/", self.location.origin);
+  if (target.origin !== self.location.origin) return;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const open = windows.find((w) => new URL(w.url).pathname === target.pathname);
+      if (open) return open.focus();
+      return self.clients.openWindow(target.href);
+    })()
   );
 });
