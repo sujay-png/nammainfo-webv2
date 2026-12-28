@@ -38,8 +38,8 @@ export async function notifyCardTap(
   const who = await visitor(admin, viewerId);
   const told = await Promise.all([
     tell(admin, tap.profileId, {
-      title: `${who.name} opened ${employee.name}'s card`,
-      body: who.company ? `From ${who.company}.` : "Your team member's digital card was just viewed.",
+      title: `${who.name} viewed ${employee.name}'s profile`,
+      body: who.company ? `From ${who.company}.` : "They opened your team member's Namma Info card.",
     }),
     employee.user_id && employee.login_enabled ? tell(admin, employee.user_id, ownCard(who)) : false,
   ]);
@@ -53,8 +53,8 @@ interface Visitor {
 
 function ownCard(who: Visitor) {
   return {
-    title: `${who.name} opened your card`,
-    body: who.company ? `From ${who.company}.` : "Your digital card was just viewed.",
+    title: `${who.name} viewed your profile`,
+    body: who.company ? `From ${who.company}.` : "They opened your Namma Info card.",
   };
 }
 

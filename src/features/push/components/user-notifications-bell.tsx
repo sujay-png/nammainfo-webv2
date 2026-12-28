@@ -119,7 +119,7 @@ export function UserNotificationsBell() {
             <p className="px-4 py-8 text-center text-xs text-[var(--muted-foreground)]">
               {failed
                 ? "Couldn't load notifications. Please try again."
-                : "Nothing yet. You'll see it here when someone opens your card."}
+                : "Nothing yet. You'll see it here when someone views your profile."}
             </p>
           ) : (
             <ul className="max-h-80 divide-y divide-[var(--border)] overflow-y-auto">
