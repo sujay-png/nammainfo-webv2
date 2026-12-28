@@ -19,7 +19,7 @@ interface UserNotification {
 
 const REFRESH_MS = 60_000;
 
-/** The signed-in customer's own alerts: card taps and plan reminders. */
+/** The signed-in owner's or team member's own alerts: card taps and plan reminders. */
 export function UserNotificationsBell() {
   const router = useRouter();
   const [items, setItems] = useState<UserNotification[]>([]);
@@ -119,7 +119,7 @@ export function UserNotificationsBell() {
             <p className="px-4 py-8 text-center text-xs text-[var(--muted-foreground)]">
               {failed
                 ? "Couldn't load notifications. Please try again."
-                : "Nothing yet. Card taps and plan reminders show up here."}
+                : "Nothing yet. You'll see it here when someone opens your card."}
             </p>
           ) : (
             <ul className="max-h-80 divide-y divide-[var(--border)] overflow-y-auto">

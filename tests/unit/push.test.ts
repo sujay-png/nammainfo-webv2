@@ -95,20 +95,24 @@ test("a plan alert is listed once in the app, and the push is retried until a de
   }
 });
 
-test("a card tap tells the owner, but not about their own visits or too often", async () => {
+test("a card tap tells the owner and the team member, but not about their own visits or too often", async () => {
   const OWNER = "11111111-1111-4111-8111-111111111111";
   const STAFF = "22222222-2222-4222-8222-222222222222";
   const run = async (opts: Parameters<typeof fakeAdmin>[0], employeeId: string | null, viewer: string | null) => {
     const { admin, saved } = fakeAdmin(opts);
     await notifyCardTap(admin, { profileId: OWNER, employeeId }, viewer);
-    return saved.map((s) => s.title);
+    return saved.map((s) => `${s.user_id === OWNER ? "owner" : "staff"}: ${s.title}`);
   };
-  assert.deepEqual(await run({}, null, null), ["Someone opened your card"]);
-  assert.deepEqual(await run({}, null, STAFF), ["Someone opened your card"]);
+  assert.deepEqual(await run({}, null, null), ["owner: Someone opened your card"]);
+  assert.deepEqual(await run({}, null, STAFF), ["owner: Someone opened your card"]);
   assert.deepEqual(await run({}, null, OWNER), []);
   assert.deepEqual(await run({ allowTap: false }, null, null), []);
-  const employee = { name: "Ravi", user_id: STAFF };
-  assert.deepEqual(await run({ employee }, STAFF, null), ["Someone opened Ravi's card"]);
+  const employee = { name: "Ravi", user_id: STAFF, login_enabled: true };
+  const ownerAlert = "owner: Someone opened Ravi's card";
+  assert.deepEqual(await run({ employee }, STAFF, null), [ownerAlert, "staff: Someone opened your card"]);
+  assert.deepEqual(await run({ employee: { ...employee, login_enabled: false } }, STAFF, null), [ownerAlert]);
+  assert.deepEqual(await run({ employee: { ...employee, user_id: null } }, STAFF, null), [ownerAlert]);
+  assert.deepEqual(await run({ employee }, STAFF, OWNER), []);
   assert.deepEqual(await run({ employee }, STAFF, STAFF), []);
   assert.deepEqual(await run({ employee: null }, STAFF, null), []);
 });

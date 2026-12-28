@@ -7,6 +7,7 @@ import { createClient } from "@/supabase/client";
 import { useAccount } from "@/hooks/use-account";
 import { useTheme } from "@/hooks/use-theme";
 import { SHOW_INSTALL_EVENT, isRunningAsApp } from "@/features/install-app/components/add-to-home-screen-popup";
+import { disablePush } from "@/features/push/browser";
 import Avatar from "@/components/ui/avatar";
 import Sheet, { ui } from "@/components/ui/sheet";
 import { AffiliateProgramSettings } from "@/features/affiliate/components/AffiliateProgramSettings";
@@ -24,6 +25,7 @@ export default function EmployeeSettings() {
   useEffect(() => setRunningAsApp(isRunningAsApp()), []);
 
   async function signOut() {
+    await disablePush();
     await createClient().auth.signOut();
     router.push("/");
   }

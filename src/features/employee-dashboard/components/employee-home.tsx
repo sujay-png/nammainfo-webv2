@@ -9,6 +9,7 @@ import { employeeCardUrl, useAccount } from "@/hooks/use-account";
 import { formatDistanceToNow } from "@/lib/utils";
 import type { ContactRow } from "@/supabase/database-types";
 import EmployeeCardPreview from "@/features/employee-dashboard/components/employee-card-preview";
+import { UserNotificationsBell } from "@/features/push/components/user-notifications-bell";
 import Avatar from "@/components/ui/avatar";
 import { ui } from "@/components/ui/sheet";
 
@@ -66,13 +67,16 @@ export default function EmployeeHome() {
 
   return (
     <div className="mx-auto max-w-lg space-y-5 px-4 pb-8 pt-5">
-      <div className="px-1">
-        <h1 className="text-[22px] font-semibold tracking-[-0.02em]">
-          {greeting}, {first}
-        </h1>
-        <p className="mt-0.5 text-[13px] text-[var(--muted-foreground)]">
-          Your card at {employee.owner_business_name ?? "your company"}
-        </p>
+      <div className="flex items-start justify-between gap-3 px-1">
+        <div className="min-w-0">
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em]">
+            {greeting}, {first}
+          </h1>
+          <p className="mt-0.5 text-[13px] text-[var(--muted-foreground)]">
+            Your card at {employee.owner_business_name ?? "your company"}
+          </p>
+        </div>
+        <UserNotificationsBell />
       </div>
 
       <EmployeeCardPreview employee={employee} />
