@@ -10,9 +10,9 @@ export const cardTapSchema = z.object({
 
 /**
  * Tells a business owner that their card, or a team member's, was opened. A
- * team member with a login is told about their own card too. Visitors stay
- * anonymous, and people aren't told about their own visits. Returns how many
- * people were told.
+ * team member with a login is told about their own card too. Signed-in visitors
+ * are named; the rest are "Someone". People aren't told about their own visits.
+ * Returns how many people were told.
  */
 export async function notifyCardTap(
   admin: SupabaseClient,
@@ -21,9 +21,8 @@ export async function notifyCardTap(
 ): Promise<number> {
   if (viewerId === tap.profileId) return 0; // the owner looking at their own business
 
-  const own = { title: "Someone opened your card", body: "Your digital card was just viewed." };
   if (!tap.employeeId) {
-    return Number(await tell(admin, tap.profileId, own));
+    return Number(await tell(admin, tap.profileId, ownCard(await visitor(admin, viewerId))));
   }
 
   const { data: employee } = await admin
@@ -36,14 +35,56 @@ export async function notifyCardTap(
   if (!employee) return 0;
   if (viewerId && employee.user_id === viewerId) return 0; // their own card
 
+  const who = await visitor(admin, viewerId);
   const told = await Promise.all([
     tell(admin, tap.profileId, {
-      title: `Someone opened ${employee.name}'s card`,
-      body: "Your team member's digital card was just viewed.",
+      title: `${who.name} opened ${employee.name}'s card`,
+      body: who.company ? `From ${who.company}.` : "Your team member's digital card was just viewed.",
     }),
-    employee.user_id && employee.login_enabled ? tell(admin, employee.user_id, own) : false,
+    employee.user_id && employee.login_enabled ? tell(admin, employee.user_id, ownCard(who)) : false,
   ]);
   return told.filter(Boolean).length;
+}
+
+interface Visitor {
+  name: string;
+  company: string | null;
+}
+
+function ownCard(who: Visitor) {
+  return {
+    title: `${who.name} opened your card`,
+    body: who.company ? `From ${who.company}.` : "Your digital card was just viewed.",
+  };
+}
+
+const clean = (text: string | null | undefined) => text?.replace(/\s+/g, " ").trim().slice(0, 60) || null;
+
+/** Who opened the card, as they named themselves on Namma Info. */
+async function visitor(admin: SupabaseClient, viewerId: string | null): Promise<Visitor> {
+  const unknown = { name: "Someone", company: null };
+  if (!viewerId) return unknown;
+
+  // Team members first: their login also has a profile, but without their details.
+  const { data: member } = await admin
+    .from("employees")
+    .select("name, owner_id")
+    .eq("user_id", viewerId)
+    .eq("is_active", true)
+    .limit(1)
+    .maybeSingle();
+  const { data: profile } = await admin
+    .from("profiles")
+    .select("owner_name, business_name, is_admin, role")
+    .eq("id", member?.owner_id ?? viewerId)
+    .maybeSingle();
+  // Namma Info's own staff check cards as part of their work.
+  if (!member && (profile?.is_admin || ["admin", "designer"].includes(profile?.role))) return unknown;
+
+  const company = clean(profile?.business_name);
+  const name = clean(member ? member.name : profile?.owner_name);
+  if (!name) return company ? { name: company, company: null } : unknown;
+  return { name, company: company === name ? null : company };
 }
 
 /** Saves the alert to the person's in-app list and pushes it, within their limit. */

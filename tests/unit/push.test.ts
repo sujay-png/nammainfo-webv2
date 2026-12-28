@@ -52,16 +52,21 @@ test("members are alerted a week before, a day before and when the plan ends", (
 });
 
 /** In-memory user_notifications, and just enough of the client around it. */
-function fakeAdmin(opts: { profiles?: object[]; employee?: object | null; allowTap?: boolean }) {
+function fakeAdmin(opts: { profiles?: object[]; employee?: object | null; viewer?: { member?: object; profile?: object }; allowTap?: boolean }) {
   const saved: any[] = [];
   const admin: any = {
     rpc: async () => ({ data: opts.allowTap ?? true, error: null }),
     from(table: string) {
+      const cols: string[] = [];
       const q: any = {
-        select: () => q, gte: () => q, lte: () => q, order: () => q, eq: () => q,
+        select: () => q, gte: () => q, lte: () => q, order: () => q, limit: () => q,
+        eq: (col: string) => (cols.push(col), q),
         range: async () => ({ data: opts.profiles ?? [], error: null }),
         in: async () => ({ data: [], error: null }),
-        maybeSingle: async () => ({ data: opts.employee ?? null }),
+        maybeSingle: async () => {
+          if (table === "profiles") return { data: opts.viewer?.profile ?? null };
+          return { data: (cols.includes("user_id") ? opts.viewer?.member : opts.employee) ?? null };
+        },
         insert: async (row: any) => (saved.push(row), { error: null }),
         upsert: async (row: any) => {
           assert.equal(table, "user_notifications");
@@ -115,6 +120,19 @@ test("a card tap tells the owner and the team member, but not about their own vi
   assert.deepEqual(await run({ employee }, STAFF, OWNER), []);
   assert.deepEqual(await run({ employee }, STAFF, STAFF), []);
   assert.deepEqual(await run({ employee: null }, STAFF, null), []);
+
+  // Signed-in visitors are named, except Namma Info's own staff.
+  const VISITOR = "33333333-3333-4333-8333-333333333333";
+  const by = async (viewer: object) => (await run({ viewer }, null, VISITOR))[0];
+  assert.equal(await by({ profile: { owner_name: " Meera  Rao ", business_name: "Rao Foods" } }), "owner: Meera Rao opened your card");
+  assert.equal(await by({ profile: { owner_name: null, business_name: "Rao Foods" } }), "owner: Rao Foods opened your card");
+  assert.equal(await by({ member: { name: "Anas", owner_id: OWNER }, profile: { owner_name: "Boss", business_name: "Akshara" } }), "owner: Anas opened your card");
+  assert.equal(await by({ profile: { owner_name: "Staff", is_admin: true } }), "owner: Someone opened your card");
+  assert.equal(await by({ profile: {} }), "owner: Someone opened your card");
+  assert.deepEqual(await run({ employee, viewer: { profile: { owner_name: "Meera" } } }, STAFF, VISITOR), [
+    "owner: Meera opened Ravi's card",
+    "staff: Meera opened your card",
+  ]);
 });
 
 test("the service worker shows the alert and opens the right page", async () => {

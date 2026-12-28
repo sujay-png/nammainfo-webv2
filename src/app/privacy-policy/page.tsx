@@ -49,7 +49,7 @@ export default function PrivacyPolicyPage() {
             Privacy Policy
           </h1>
           <p className="text-xs text-[var(--muted-foreground)] font-mono">
-            Last Updated: November 14, 2026 • Effective Date: January 1, 2026
+            Last Updated: December 28, 2026 • Effective Date: January 1, 2026
           </p>
         </div>
 
@@ -117,6 +117,11 @@ export default function PrivacyPolicyPage() {
               <li>To create and host your interactive digital business card profile.</li>
               <li>To manufacture, encode, and ship physical NFC smart cards and QR cards.</li>
               <li>To allow card visitors to save your contact information (vCard) and share their contact information with you.</li>
+              <li>
+                To tell card owners when their card, or a team member&apos;s card, is opened. If you are signed in to Namma Info
+                when you open a card, the owner and that team member are told your name and business. If you are not signed in,
+                they are not told who you are.
+              </li>
               <li>To provide order confirmation, renewal reminders, and customer support via Email and WhatsApp.</li>
               <li>To detect and prevent fraudulent use, abuse, or unauthorized access.</li>
               <li>To comply with applicable legal and statutory requirements.</li>
