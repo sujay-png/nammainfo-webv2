@@ -30,7 +30,8 @@ import {
  * - Signed-in Namma Info users (both people have Namma Info): no popup.
  *   Their profile details are shared (with a short "shared" note the first
  *   time) and the card lands in their Saved cards.
- * - The card's own business (owner / team): nothing is shown.
+ * - The card's own business (owner / team): nothing is shown or sent, unless
+ *   they fill in "Share your details" themselves on a colleague's card.
  *
  * Optional: "Scan your business card" opens the camera for the front, then
  * the back. As soon as the back photo is taken the visitor goes straight to
@@ -83,13 +84,16 @@ interface Target {
   branchId: string | null;
 }
 
-/** Saves the details in the card owner's Contacts. True only if they were really saved. */
+/** "refused" = the database said no (e.g. it is their own card); "failed" = it couldn't be reached. */
+type SubmitResult = "saved" | "refused" | "failed";
+
+/** Saves the details in the card owner's Contacts. */
 async function submit(
   t: Target,
   d: Details,
   source: string,
   card?: { front: string | null; back: string | null }
-): Promise<boolean> {
+): Promise<SubmitResult> {
   const args = {
     p_owner_id: t.ownerId,
     p_employee_id: t.employeeId,
@@ -103,16 +107,17 @@ async function submit(
   const supabase = createClient();
   if (t.branchId) {
     const { data, error } = await supabase.rpc("submit_branch_contact", { p_branch_id: t.branchId, ...args } as never);
-    if (!error) return (data as unknown) === true;
+    if (!error) return (data as unknown) === true ? "saved" : "refused";
     // Branches migration not run yet: save it without the branch.
     if (!/submit_branch_contact|function .* does not exist|schema cache/i.test(error.message)) {
       console.warn("[VisitorDetailsGate]", error.message);
-      return false;
+      return "failed";
     }
   }
   const { data, error } = await supabase.rpc("submit_contact", args as never);
   if (error) console.warn("[VisitorDetailsGate]", error.message);
-  return !error && (data as unknown) === true;
+  if (error) return "failed";
+  return (data as unknown) === true ? "saved" : "refused";
 }
 
 export default function VisitorDetailsGate({
@@ -172,19 +177,26 @@ export default function VisitorDetailsGate({
       if (user) {
         if (user.id === ownerId) return setMode("none");
         const supabase = createClient();
-        const [{ data }, { data: staff }] = await Promise.all([
+        const meta = (user.user_metadata ?? {}) as { name?: string; role?: string };
+        const [{ data }, { data: staff }, { data: memberData }] = await Promise.all([
           supabase.from("profiles").select("owner_name, business_name, phone, email").eq("id", user.id).maybeSingle(),
           // The business's own team members looking at their cards: nothing to share.
           supabase.from("employees").select("id").eq("owner_id", ownerId).eq("user_id", user.id).limit(1),
+          // A team member's own name and number are in their team record, not in profiles.
+          meta.role === "employee" ? supabase.rpc("my_employee_record") : Promise.resolve({ data: null }),
         ]);
         if (cancelled) return;
         if (staff && staff.length) return setMode("none");
         const p = (data ?? {}) as { owner_name?: string | null; business_name?: string | null; phone?: string | null; email?: string | null };
-        const meta = (user.user_metadata ?? {}) as { name?: string };
+        const member = (Array.isArray(memberData) ? memberData[0] : memberData) as
+          | { owner_id?: string; name?: string | null; phone?: string | null; email?: string | null }
+          | null
+          | undefined;
+        if (member?.owner_id === ownerId) return setMode("none");
         const d: Details = {
-          name: p.owner_name || meta.name || p.business_name || (user.email ?? "").split("@")[0],
-          phone: p.phone ?? undefined,
-          email: p.email || user.email || undefined,
+          name: member?.name || p.owner_name || meta.name || p.business_name || (user.email ?? "").split("@")[0],
+          phone: member?.phone || p.phone || undefined,
+          email: member?.email || p.email || user.email || undefined,
         };
         // Both people have Namma Info: no popup. Their details go to this
         // card's contacts, and the card is saved to their Saved cards
@@ -194,8 +206,8 @@ export default function VisitorDetailsGate({
           // Say so the first time only, not on every visit.
           const sharedKey = `${user.id}:${cardKey}`;
           const firstTime = !readMap(SHARED_KEY)[sharedKey];
-          submit({ ownerId, employeeId, branchId }, d, source).then((ok) => {
-            if (!ok) return;
+          submit({ ownerId, employeeId, branchId }, d, source).then((result) => {
+            if (result !== "saved") return;
             markCard(SHARED_KEY, sharedKey);
             if (cancelled || !firstTime) return;
             setNoteBelow(true);
@@ -214,8 +226,8 @@ export default function VisitorDetailsGate({
       if (known && readMap(SHARED_KEY)[cardKey]) {
         const source = new URLSearchParams(window.location.search).get("src") || "card";
         setMode("none");
-        submit({ ownerId, employeeId, branchId }, known, source).then((ok) => {
-          if (!ok || cancelled) return;
+        submit({ ownerId, employeeId, branchId }, known, source).then((result) => {
+          if (result !== "saved" || cancelled) return;
           setMode((m) => (m === "none" ? "shared" : m));
           setTimeout(() => !cancelled && setMode((m) => (m === "shared" ? "none" : m)), 2500);
         });
@@ -292,14 +304,15 @@ export default function VisitorDetailsGate({
     setError(null);
     sendingRef.current = true;
     setSending(true);
-    const ok = await submit(
+    const result = await submit(
       { ownerId, employeeId, branchId },
       d,
       new URLSearchParams(window.location.search).get("src") || "card"
-    ).catch(() => false);
+    ).catch((): SubmitResult => "failed");
     sendingRef.current = false;
     setSending(false);
-    if (!ok) return setError("Your details weren't shared. Check your internet and try again.");
+    if (result === "refused") return setError("This card didn't accept your details. Note that you can't share with your own card.");
+    if (result === "failed") return setError("Your details weren't shared. Check your internet and try again.");
     markCard(SHARED_KEY, cardKey);
     setMode("shared");
     setTimeout(() => {
@@ -361,7 +374,7 @@ export default function VisitorDetailsGate({
         }
       }
       if (!frontPath && !(d.name && (d.phone || d.email))) return false; // nothing to save
-      const ok = await submit({ ownerId, employeeId, branchId }, d, source, { front: frontPath, back: backPath });
+      const ok = (await submit({ ownerId, employeeId, branchId }, d, source, { front: frontPath, back: backPath })) === "saved";
       if (ok && d.name && (d.phone || d.email)) markCard(SHARED_KEY, cardKey);
       return ok;
     })()

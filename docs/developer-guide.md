@@ -370,6 +370,7 @@ The same pattern guards `employees` (billing fields; adding a member needs a fre
 | `20261029_free_trial_and_milestones.sql` | Trial columns |
 | `20261030_designer_role_and_staff.sql` | `role` column, `is_staff()`, staff read policies |
 | `20261030_security_lockdown.sql` | Guard triggers, `profile_admin_notes`, unique payment ids, `primary_card_count` |
+| `20261229_colleagues_share_contacts.sql` | `submit_contact()` refuses only your own card, so colleagues can share details with each other |
 | `20261223_global_phone_numbers.sql` | `normalize_phone()`; `submit_contact()` and `update_contact_fields()` keep the + country code of foreign numbers |
 | `20261104_testimonials_clients_phone.sql` | `profiles.testimonials` and `profiles.clients` (jsonb arrays with size checks); `handle_new_user()` copies the sign-up phone into `profiles.phone` |
 | `20261123_custom_links_and_greetings.sql` | `profiles.custom_links` (max 3), `profiles.custom_buttons` (max 10), `profiles.greeting_templates` (max 4), jsonb arrays with size checks |
@@ -544,8 +545,8 @@ Remembered **per card** (`employeeId`, else `branch:<id>`, else `ownerId`) in `l
 - **New to this card:** the form. Pre-filled from `nammainfo:visitorDetails` if they shared with another card on this phone (button: **Share my details**).
 - **Already shared with this card** (`nammainfo:visitorSharedWith`): no form; `submit_contact()` runs again quietly (counts the visit) with a short "shared" note.
 - **Skipped** (`nammainfo:visitorSkipped`): not asked again for 7 days.
-- **Signed-in Namma Info user (both people have Namma Info):** no form. Their profile details are sent with `submit_contact()` and `AutoSaveCard` saves the card (owner's profile) to their Saved cards. `employee-profile-view.tsx` renders `AutoSaveCard` too.
-- **The business's own owner or team member:** no form (the client checks `user.id === ownerId` or an `employees` row with their `user_id`; `submit_contact()` also ignores them).
+- **Signed-in Namma Info user (both people have Namma Info):** no form. Their profile details (a team member's come from `my_employee_record()`) are sent with `submit_contact()` and `AutoSaveCard` saves the card (owner's profile) to their Saved cards. `employee-profile-view.tsx` renders `AutoSaveCard` too.
+- **The business's own owner or team member:** no form (the client checks `user.id === ownerId` or an `employees` row with their `user_id`). They can still share by filling in **Share your details** on a colleague's card; `submit_contact()` refuses only their own card (20261229).
 - Both maps keep the newest 200 cards. The **Share your details** button on a page always opens the form (`forceOpen`).
 - Submitting waits for `submit_contact()` to return `true`; if it fails, the form stays open with an error. Card-photo submissions close straight away, save in the background and then show a "shared" or "weren't shared" note. Signed-in visitors see the "shared" note the first time only.
 
