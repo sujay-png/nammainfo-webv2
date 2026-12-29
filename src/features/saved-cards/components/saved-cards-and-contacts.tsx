@@ -104,6 +104,7 @@ function SavedInner() {
   const [cardsLoading, setCardsLoading] = useState(true);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [contactsLoading, setContactsLoading] = useState(true);
+  const [contactsFailed, setContactsFailed] = useState(false);
   const [category, setCategory] = useState<string>("All");
   const [savedCardCategory, setSavedCardCategory] = useState<string>("All");
   const [openContact, setOpenContact] = useState<ContactRow | null>(null);
@@ -197,16 +198,33 @@ function SavedInner() {
   /* ---------- load contacts (RLS returns only what this person may see) ---------- */
   useEffect(() => {
     if (accountLoading || !userId) return;
-    createClient()
-      .from("contacts")
-      .select("*")
-      .order("last_seen_at", { ascending: false })
-      .limit(1000)
-      .then(({ data }) => {
-        setContacts((data as ContactRow[] | null) ?? []);
-        setContactsLoading(false);
-      });
-  }, [accountLoading, userId]);
+    let cancelled = false;
+    const load = async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data, error } = await createClient()
+        .from("contacts")
+        .select("*")
+        .order("last_seen_at", { ascending: false })
+        .limit(1000);
+      if (cancelled) return;
+      if (error) console.error("[contacts] load failed", error);
+      else setContacts((data as ContactRow[] | null) ?? []);
+      setContactsFailed(!!error);
+      setContactsLoading(false);
+    };
+    load();
+    // Someone may share their details while this screen is open: check again
+    // when the owner comes back to it, and every 20 seconds on Contacts.
+    const timer = tab === "contacts" ? setInterval(load, 20000) : undefined;
+    window.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener("focus", load);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [accountLoading, userId, tab]);
 
   const teamName = (id: string | null) => team.find((t) => t.id === id)?.name ?? "Team";
   const q = search.trim().toLowerCase();
@@ -717,6 +735,12 @@ function SavedInner() {
         )
       ) : contactsLoading ? (
         <Skeletons />
+      ) : contactsFailed && contacts.length === 0 ? (
+        <Empty
+          icon={<AlertCircle size={18} />}
+          title="Couldn't load your contacts"
+          text="Check your internet. We'll keep trying while this screen is open."
+        />
       ) : visibleContacts.length === 0 ? (
         <Empty
           icon={<UserRound size={18} />}

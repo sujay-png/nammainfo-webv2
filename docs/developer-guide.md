@@ -547,7 +547,7 @@ Remembered **per card** (`employeeId`, else `branch:<id>`, else `ownerId`) in `l
 - **Signed-in Namma Info user (both people have Namma Info):** no form. Their profile details are sent with `submit_contact()` and `AutoSaveCard` saves the card (owner's profile) to their Saved cards. `employee-profile-view.tsx` renders `AutoSaveCard` too.
 - **The business's own owner or team member:** no form (the client checks `user.id === ownerId` or an `employees` row with their `user_id`; `submit_contact()` also ignores them).
 - Both maps keep the newest 200 cards. The **Share your details** button on a page always opens the form (`forceOpen`).
-- Submitting closes it instantly; the save runs in the background.
+- Submitting waits for `submit_contact()` to return `true`; if it fails, the form stays open with an error. Card-photo submissions close straight away, save in the background and then show a "shared" or "weren't shared" note. Signed-in visitors see the "shared" note the first time only.
 
 ### Business-card photos: why it's built this way
 

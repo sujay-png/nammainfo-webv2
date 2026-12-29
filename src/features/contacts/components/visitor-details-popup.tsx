@@ -28,7 +28,8 @@ import {
  *   quietly (counts the visit) with a small "shared" note.
  * - Skipped this card: not asked again for 7 days.
  * - Signed-in Namma Info users (both people have Namma Info): no popup.
- *   Their profile details are shared and the card lands in their Saved cards.
+ *   Their profile details are shared (with a short "shared" note the first
+ *   time) and the card lands in their Saved cards.
  * - The card's own business (owner / team): nothing is shown.
  *
  * Optional: "Scan your business card" opens the camera for the front, then
@@ -82,12 +83,13 @@ interface Target {
   branchId: string | null;
 }
 
+/** Saves the details in the card owner's Contacts. True only if they were really saved. */
 async function submit(
   t: Target,
   d: Details,
   source: string,
   card?: { front: string | null; back: string | null }
-) {
+): Promise<boolean> {
   const args = {
     p_owner_id: t.ownerId,
     p_employee_id: t.employeeId,
@@ -100,16 +102,17 @@ async function submit(
   };
   const supabase = createClient();
   if (t.branchId) {
-    const { error } = await supabase.rpc("submit_branch_contact", { p_branch_id: t.branchId, ...args } as never);
-    if (!error) return;
+    const { data, error } = await supabase.rpc("submit_branch_contact", { p_branch_id: t.branchId, ...args } as never);
+    if (!error) return (data as unknown) === true;
     // Branches migration not run yet: save it without the branch.
     if (!/submit_branch_contact|function .* does not exist|schema cache/i.test(error.message)) {
       console.warn("[VisitorDetailsGate]", error.message);
-      return;
+      return false;
     }
   }
-  const { error } = await supabase.rpc("submit_contact", args as never);
+  const { data, error } = await supabase.rpc("submit_contact", args as never);
   if (error) console.warn("[VisitorDetailsGate]", error.message);
+  return !error && (data as unknown) === true;
 }
 
 export default function VisitorDetailsGate({
@@ -133,7 +136,12 @@ export default function VisitorDetailsGate({
   forceOpen?: boolean;
   onClose?: () => void;
 }) {
-  const [mode, setMode] = useState<"checking" | "form" | "shared" | "none">("checking");
+  const [mode, setMode] = useState<"checking" | "form" | "shared" | "failed" | "none">("checking");
+  const [sending, setSending] = useState(false);
+  /** Set at once, so a quick double tap can't send twice. */
+  const sendingRef = useRef(false);
+  /** Signed in: the "Saved to your cards" note is at the top, so ours goes below it. */
+  const [noteBelow, setNoteBelow] = useState(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -183,7 +191,18 @@ export default function VisitorDetailsGate({
         // (AutoSaveCard on the page).
         if (d.name && (d.phone || d.email)) {
           const source = new URLSearchParams(window.location.search).get("src") || "card";
-          submit({ ownerId, employeeId, branchId }, d, source);
+          // Say so the first time only, not on every visit.
+          const sharedKey = `${user.id}:${cardKey}`;
+          const firstTime = !readMap(SHARED_KEY)[sharedKey];
+          submit({ ownerId, employeeId, branchId }, d, source).then((ok) => {
+            if (!ok) return;
+            markCard(SHARED_KEY, sharedKey);
+            if (cancelled || !firstTime) return;
+            setNoteBelow(true);
+            // Never close the form if they opened it meanwhile.
+            setMode((m) => (m === "none" ? "shared" : m));
+            setTimeout(() => !cancelled && setMode((m) => (m === "shared" ? "none" : m)), 3500);
+          });
         }
         return setMode("none");
       } else {
@@ -194,9 +213,12 @@ export default function VisitorDetailsGate({
       // share again quietly so the visit is counted.
       if (known && readMap(SHARED_KEY)[cardKey]) {
         const source = new URLSearchParams(window.location.search).get("src") || "card";
-        submit({ ownerId, employeeId, branchId }, known, source);
-        setMode("shared");
-        setTimeout(() => !cancelled && setMode("none"), 2500);
+        setMode("none");
+        submit({ ownerId, employeeId, branchId }, known, source).then((ok) => {
+          if (!ok || cancelled) return;
+          setMode((m) => (m === "none" ? "shared" : m));
+          setTimeout(() => !cancelled && setMode((m) => (m === "shared" ? "none" : m)), 2500);
+        });
         return;
       }
       // Skipped this card recently: leave them alone.
@@ -253,8 +275,9 @@ export default function VisitorDetailsGate({
     };
   }, [mode]);
 
-  function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (sendingRef.current) return;
     if (cardStep === "back") return finishWithCard(null); // card photo taken: details optional
     const n = name.trim();
     const intl = formatPhone(phone);
@@ -266,7 +289,17 @@ export default function VisitorDetailsGate({
     try {
       localStorage.setItem(DETAILS_KEY, JSON.stringify(d));
     } catch {}
-    submit({ ownerId, employeeId, branchId }, d, new URLSearchParams(window.location.search).get("src") || "card");
+    setError(null);
+    sendingRef.current = true;
+    setSending(true);
+    const ok = await submit(
+      { ownerId, employeeId, branchId },
+      d,
+      new URLSearchParams(window.location.search).get("src") || "card"
+    ).catch(() => false);
+    sendingRef.current = false;
+    setSending(false);
+    if (!ok) return setError("Your details weren't shared. Check your internet and try again.");
     markCard(SHARED_KEY, cardKey);
     setMode("shared");
     setTimeout(() => {
@@ -313,11 +346,8 @@ export default function VisitorDetailsGate({
         localStorage.setItem(DETAILS_KEY, JSON.stringify(d));
       } catch {}
     }
-    setMode("shared");
-    setTimeout(() => {
-      setMode("none");
-      onClose?.();
-    }, 2500);
+    setMode("none");
+    onClose?.();
     const source = new URLSearchParams(window.location.search).get("src") || "card";
     (async () => {
       const frontPath = (await frontJobRef.current) ?? null;
@@ -330,10 +360,17 @@ export default function VisitorDetailsGate({
           console.warn("[business card] back", e);
         }
       }
-      if (!frontPath && !(d.name && (d.phone || d.email))) return; // nothing to save
-      await submit({ ownerId, employeeId, branchId }, d, source, { front: frontPath, back: backPath });
-      if (d.name && (d.phone || d.email)) markCard(SHARED_KEY, cardKey);
-    })();
+      if (!frontPath && !(d.name && (d.phone || d.email))) return false; // nothing to save
+      const ok = await submit({ ownerId, employeeId, branchId }, d, source, { front: frontPath, back: backPath });
+      if (ok && d.name && (d.phone || d.email)) markCard(SHARED_KEY, cardKey);
+      return ok;
+    })()
+      .catch(() => false)
+      .then((ok) => {
+        const note = ok ? "shared" : "failed";
+        setMode((m) => (m === "none" ? note : m));
+        setTimeout(() => setMode((m) => (m === note ? "none" : m)), ok ? 2500 : 5000);
+      });
   }
 
   function skip() {
@@ -344,12 +381,24 @@ export default function VisitorDetailsGate({
     onClose?.();
   }
 
-  if (mode === "shared") {
+  if (mode === "shared" || mode === "failed") {
     return (
-      <div className="pointer-events-none fixed inset-x-0 top-3 z-[75] flex justify-center px-4 pt-[env(safe-area-inset-top)]">
+      <div
+        role="status"
+        className={`pointer-events-none fixed inset-x-0 z-[75] flex justify-center px-4 pt-[env(safe-area-inset-top)] ${noteBelow ? "top-16" : "top-3"}`}
+      >
         <div className="flex animate-fade-in items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] shadow-[0_8px_24px_-12px_rgba(0,0,0,0.3)]">
-          <Check size={14} className="text-emerald-600" />
-          Contact details shared with {first}
+          {mode === "shared" ? (
+            <>
+              <Check size={14} className="text-emerald-600" />
+              Contact details shared with {first}
+            </>
+          ) : (
+            <>
+              <X size={14} className="text-red-600" />
+              Your details weren&apos;t shared. Please try again.
+            </>
+          )}
         </div>
       </div>
     );
@@ -526,8 +575,8 @@ export default function VisitorDetailsGate({
 
           {error && <p className={ui.error}>{error}</p>}
 
-          <button type="submit" className={`${ui.primary} mt-5`}>
-            {prefilled ? "Share my details" : "Continue"}
+          <button type="submit" disabled={sending} className={`${ui.primary} mt-5`}>
+            {sending ? "Sharing..." : prefilled ? "Share my details" : "Continue"}
           </button>
 
           <div className="mt-3 flex items-center justify-between gap-3">
